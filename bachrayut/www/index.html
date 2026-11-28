@@ -895,15 +895,18 @@ function aiReady(){return !!aiProv()}
 /* ---------- Gemini (free tier), same transport as Giulietta: native HTTP first, then fetch ---------- */
 const GEM_URL='https://generativelanguage.googleapis.com/v1beta/';
 function withTO(p,ms,msg){return Promise.race([p,new Promise((_,rej)=>setTimeout(()=>rej(new Error(msg)),ms))])}
+async function webFetch(url,opts,ms){const ctl=new AbortController(),tm=setTimeout(()=>ctl.abort(),ms);
+  try{return await withTO(fetch(url,{...opts,signal:ctl.signal}),ms+1000,'Gemini לא ענה בזמן')}catch(e){if(e.name==='AbortError')throw new Error('Gemini לא ענה בזמן');throw e}finally{clearTimeout(tm)}}
 async function netFetch(url,opts,ms=60000){
-  const pl=window.Capacitor&&Capacitor.Plugins&&Capacitor.Plugins.CapacitorHttp;
-  if(pl&&pl.request&&window.Capacitor.isNativePlatform&&Capacitor.isNativePlatform()){
-    try{let data;try{data=opts.body?JSON.parse(opts.body):undefined}catch(_){data=opts.body}
-      const r=await withTO(pl.request({url,method:opts.method||'GET',headers:opts.headers||{},data,connectTimeout:15000,readTimeout:ms}),ms+3000,'Gemini לא ענה בזמן');
-      return {ok:r.status>=200&&r.status<300,status:r.status,json:async()=>typeof r.data==='string'?JSON.parse(r.data):r.data,text:async()=>typeof r.data==='string'?r.data:JSON.stringify(r.data)};
-    }catch(e){alog('חיבור ישיר נכשל: '+String(e&&e.message||e).slice(0,100));if(/בזמן/.test(e.message))throw e}
+  try{return await webFetch(url,opts,ms)}
+  catch(e){
+    const pl=window.Capacitor&&Capacitor.Plugins&&Capacitor.Plugins.CapacitorHttp;
+    if(/בזמן/.test(e.message)||!(pl&&pl.request&&Capacitor.isNativePlatform&&Capacitor.isNativePlatform()))throw e;
+    alog('חיבור רגיל נכשל ('+String(e.message).slice(0,60)+'), מנסה חיבור ישיר');
+    let data;try{data=opts.body?JSON.parse(opts.body):undefined}catch(_){data=opts.body}
+    const r=await withTO(pl.request({url,method:opts.method||'GET',headers:opts.headers||{},data,connectTimeout:15000,readTimeout:ms}),ms+3000,'Gemini לא ענה בזמן');
+    return {ok:r.status>=200&&r.status<300,status:r.status,json:async()=>typeof r.data==='string'?JSON.parse(r.data):r.data,text:async()=>typeof r.data==='string'?r.data:JSON.stringify(r.data)};
   }
-  const ctl=new AbortController(),tm=setTimeout(()=>ctl.abort(),ms);try{return await withTO(fetch(url,{...opts,signal:ctl.signal}),ms+1000,'Gemini לא ענה בזמן')}catch(e){if(e.name==='AbortError')throw new Error('Gemini לא ענה בזמן');throw e}finally{clearTimeout(tm)}
 }
 function toOpenApi(sc){ /* JSON Schema → Gemini responseSchema (OpenAPI subset) */
   const o={};let t=sc.type;if(Array.isArray(t)){if(t.includes('null'))o.nullable=true;t=t.find(x=>x!=='null')}
@@ -916,7 +919,8 @@ async function gemModels(){
   const names=((await r.json()).models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes('generateContent')).map(m=>String(m.name).replace(/^models\//,''));
   const ver=n=>{const m=n.match(/gemini-(\d+(?:\.\d+)?)/);return m?+m[1]:0};
   const flash=names.filter(n=>/^gemini-[\d.]+-flash$/.test(n)).sort((a,b)=>ver(b)-ver(a));
-  return [...(names.includes('gemini-flash-latest')?['gemini-flash-latest']:[]),...flash,...names.filter(n=>n==='gemini-flash-lite-latest'||/^gemini-[\d.]+-flash-lite$/.test(n)).sort((a,b)=>ver(b)-ver(a))];
+  const lite=names.filter(n=>/^gemini-[\d.]+-flash-lite$/.test(n)).sort((a,b)=>ver(b)-ver(a));
+  return [...(names.includes('gemini-flash-latest')?['gemini-flash-latest']:[]),...flash,...(names.includes('gemini-flash-lite-latest')?['gemini-flash-lite-latest']:[]),...lite].slice(0,10);
 }
 const AILOG=[];function alog(m){AILOG.push(new Date().toTimeString().slice(0,8)+' '+m);if(AILOG.length>60)AILOG.shift()}
 function sampleInvoice(){const c=document.createElement('canvas');c.width=900;c.height=1000;const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,900,1000);x.fillStyle='#111';x.direction='rtl';x.textAlign='right';
@@ -924,40 +928,57 @@ function sampleInvoice(){const c=document.createElement('canvas');c.width=900;c.
    ['26px Arial','מקרר בוש 4 דלתות KFN96APEA          1     8,490.00'],['22px Arial','   אחריות יבואן רשמי 24 חודשים - BSH שירות'],['26px Arial','מיקרוגל סמסונג MS23K3513AS             1       599.00'],['22px Arial','   אחריות שנה ע״י סמסונג ישראל'],
    ['26px Arial','משלוח והתקנה                             1       250.00'],['26px Arial','הנחת מועדון                                       -300.00'],['26px Arial',' '],['bold 30px Arial','סה״כ לתשלום כולל מע״מ: 9,039.00 ₪']];
   let y=80;for(const [f,t] of L){x.font=f;x.fillText(t,860,y);y+=62}return c.toDataURL('image/jpeg',.9)}
-const GEM_TOTAL=75000; /* the whole smart read gives up after this and falls back to basic OCR */
+const GEM_TOTAL=90000; /* the whole smart read gives up after this and falls back to basic OCR */
 function thinkCfg(m){return /gemini-2\.5/.test(m)?{thinkingBudget:/lite/.test(m)?0:512}:/gemini-2\.0/.test(m)?null:{thinkingLevel:'low'}}
+function quotaInfo(tx){try{const e=JSON.parse(tx).error||{},d=e.details||[];const q=(d.find(x=>/QuotaFailure/.test(x['@type']))||{}).violations||[];const rd=(d.find(x=>/RetryInfo/.test(x['@type']))||{}).retryDelay;
+  return {ids:q.map(v=>(v.quotaId||'')+(v.quotaValue!=null?'='+v.quotaValue:'')).join(','),zero:q.some(v=>String(v.quotaValue)==='0')||/limit: 0\b/.test(e.message||''),daily:q.some(v=>/PerDay/i.test(v.quotaId||'')),retry:rd?parseFloat(rd):0}}catch(_){return {ids:'',zero:/limit: 0\b/.test(tx),daily:/PerDay/i.test(tx),retry:0}}}
 async function geminiExtract(dataUrl){
   const key=S.settings.geminiKey.trim(),t0=Date.now(),left=()=>GEM_TOTAL-(Date.now()-t0);
   const say=m=>{window._aiMsg=m;alog(m)};alog('--- קריאה חדשה, גודל תמונה '+Math.round(dataUrl.length/1024)+'KB');
   say('מכין את התמונה…');const img=await compress(dataUrl,1600,.85);
   let models=S.settings.gemModels;
-  if(!models||!models.length){say('בודק אילו דגמי Gemini זמינים…');models=(await withTO(gemModels(),20000,'Gemini לא ענה בזמן')).slice(0,3);S.settings.gemModels=models;DB.setMeta('settings',S.settings)}
+  if(!models||!models.length||!models.some(m=>/lite/.test(m))){say('בודק אילו דגמי Gemini זמינים…');models=await withTO(gemModels(),20000,'Gemini לא ענה בזמן');S.settings.gemModels=models;DB.setMeta('settings',S.settings)}
   if(!models.length)throw new Error('לא נמצא דגם Gemini זמין למפתח הזה');
+  /* models out of free quota are skipped until their quota resets; the one that worked last goes first */
+  const skip=S.settings.gemSkip||(S.settings.gemSkip={}),now=Date.now();
+  let order=models.filter(m=>!(skip[m]>now));if(S.settings.gemGood&&order.includes(S.settings.gemGood))order=[S.settings.gemGood,...order.filter(m=>m!==S.settings.gemGood)];
+  if(!order.length){order=models.slice();alog('כל הדגמים סומנו כחסומים, מנסה שוב את כולם')}
   const mk=(think)=>{const gc={responseMimeType:'application/json',responseSchema:toOpenApi(INVOICE_SCHEMA),temperature:0.1,maxOutputTokens:12000};if(think)gc.thinkingConfig=think;
     return JSON.stringify({systemInstruction:{parts:[{text:AI_SYSTEM}]},contents:[{role:'user',parts:[{inline_data:{mime_type:'image/jpeg',data:img.split(',')[1]}},{text:'Read this invoice. Return JSON only.'}]}],generationConfig:gc})};
-  let last=null;
-  for(const m of models){
+  let last=null,quota=0,busy=[];
+  const tryModel=async m=>{
     let think=thinkCfg(m);
     for(let at=0;at<3;at++){
-      if(left()<8000){last=last||new Error('Gemini לא ענה בזמן');break}
+      if(left()<6000)return 'time';
       say('Gemini ('+m+') קורא את החשבונית…'+(think?'':' (בלי הגדרת חשיבה)'));
-      let r;try{r=await netFetch(GEM_URL+'models/'+encodeURIComponent(m)+':generateContent',{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},body:mk(think)},Math.min(55000,left()))}
-      catch(e){alog('נכשל: '+e.message);last=new Error(/בזמן/.test(e.message)?'Gemini לא ענה בזמן':'אין חיבור ל-Gemini. בדקו את האינטרנט');break}
+      let r;try{r=await netFetch(GEM_URL+'models/'+encodeURIComponent(m)+':generateContent',{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},body:mk(think)},Math.min(50000,left()))}
+      catch(e){alog('נכשל: '+e.message);last=new Error(/בזמן/.test(e.message)?'Gemini לא ענה בזמן':'אין חיבור ל-Gemini. בדקו את האינטרנט');return 'net'}
       alog('תשובה '+r.status+' אחרי '+Math.round((Date.now()-t0)/1000)+' שנ׳');
       if(r.ok){const j=await r.json(),c=j.candidates&&j.candidates[0];alog('finishReason='+(c&&c.finishReason)+(j.promptFeedback&&j.promptFeedback.blockReason?' block='+j.promptFeedback.blockReason:''));
         const t=c&&c.content&&c.content.parts?c.content.parts.filter(p=>!p.thought).map(p=>p.text||'').join(''):'';
-        if(!t){last=new Error(c&&c.finishReason==='MAX_TOKENS'?'החשבונית ארוכה מדי לקריאה אחת':j.promptFeedback&&j.promptFeedback.blockReason?'Gemini סירב לקרוא את התמונה':'Gemini לא החזיר תשובה');break}
-        try{const o=JSON.parse(t.replace(/^```(?:json)?\s*|\s*```$/g,''));alog('נמצאו '+((o.items||[]).length)+' שורות, חנות: '+o.store_name);return o}catch(_){alog('JSON שבור: '+t.slice(0,120));last=new Error('Gemini החזיר תשובה לא תקינה');break}}
-      const tx=await r.text().catch(()=>'');alog('שגיאה: '+tx.replace(/\s+/g,' ').slice(0,200));
-      if(r.status===400&&/API.?key/i.test(tx)||r.status===401||r.status===403)throw new Error('מפתח Gemini לא תקין. בדקו אותו בהגדרות');
-      if(r.status===400&&think&&/think/i.test(tx)){think=null;continue} /* this model does not take that thinking setting */
-      if(r.status===429){last=new Error('הגעתם למכסה החינמית של Gemini לעכשיו. נסו שוב מאוחר יותר');break}
-      if(r.status===404){S.settings.gemModels=null;last=new Error('הדגם של Gemini לא זמין');break}
-      last=new Error('שגיאה מ-Gemini ('+r.status+(r.status===400?': '+tx.replace(/\s+/g,' ').slice(0,80):'')+')');
-      if(r.status>=500&&at===0){say('Gemini עמוס, מנסה שוב…');await new Promise(z=>setTimeout(z,1500));continue}
-      break;
+        if(!t){last=new Error(c&&c.finishReason==='MAX_TOKENS'?'החשבונית ארוכה מדי לקריאה אחת':j.promptFeedback&&j.promptFeedback.blockReason?'Gemini סירב לקרוא את התמונה':'Gemini לא החזיר תשובה');return 'bad'}
+        try{const o=JSON.parse(t.replace(/^```(?:json)?\s*|\s*```$/g,''));alog('נמצאו '+((o.items||[]).length)+' שורות, חנות: '+o.store_name);S.settings.gemGood=m;DB.setMeta('settings',S.settings);return {ok:o}}
+        catch(_){alog('JSON שבור: '+t.slice(0,120));last=new Error('Gemini החזיר תשובה לא תקינה');return 'bad'}}
+      const tx=await r.text().catch(()=>'');
+      if(r.status===400&&/API.?key/i.test(tx)||r.status===401||r.status===403){alog('שגיאה: '+tx.replace(/\s+/g,' ').slice(0,160));throw new Error('מפתח Gemini לא תקין או נחסם. בדקו אותו בהגדרות')}
+      if(r.status===400&&think&&/think/i.test(tx)){alog('הדגם לא מקבל הגדרת חשיבה');think=null;continue}
+      if(r.status===429){const q=quotaInfo(tx);alog('מכסה: '+(q.ids||tx.replace(/\s+/g,' ').slice(0,120))+(q.retry?' · לנסות בעוד '+q.retry+' שנ׳':''));quota++;
+        skip[m]=Date.now()+(q.zero?12*3600e3:q.daily?6*3600e3:Math.max(60e3,(q.retry||30)*1000));
+        if(!q.daily&&!q.zero&&q.retry&&q.retry<=8&&left()>q.retry*1000+10000&&at===0){await new Promise(z=>setTimeout(z,q.retry*1000+300));continue}
+        return 'quota'}
+      if(r.status===404){alog('הדגם לא קיים');S.settings.gemModels=null;return 'gone'}
+      alog('שגיאה: '+tx.replace(/\s+/g,' ').slice(0,140));
+      if(r.status>=500){if(at===0&&left()>15000){say('Gemini עמוס, מנסה שוב…');await new Promise(z=>setTimeout(z,2000));continue}busy.push(m);last=new Error('Gemini עמוס כרגע');return 'busy'}
+      last=new Error('שגיאה מ-Gemini ('+r.status+')');return 'bad';
     }
-  }
+    return 'bad';
+  };
+  for(const m of order){const v=await tryModel(m);if(v&&v.ok){DB.setMeta('settings',S.settings);return v.ok}if(v==='time'||v==='net')break}
+  /* one more pass over the models that were only busy */
+  for(const m of busy){if(left()<15000)break;await new Promise(z=>setTimeout(z,2500));const v=await tryModel(m);if(v&&v.ok){DB.setMeta('settings',S.settings);return v.ok}}
+  DB.setMeta('settings',S.settings);
+  if(quota&&!busy.length)throw new Error('נגמרה המכסה החינמית של Gemini בחשבון הגוגל הזה. היא מתחדשת מחר, או שאפשר להפעיל חיוב בפרויקט');
+  if(busy.length)throw new Error('השרתים של Gemini עמוסים כרגע. נסו שוב בעוד כמה דקות');
   throw last||new Error('אין תשובה מ-Gemini');
 }
 async function aiClient(){if(!window.ANT)await loadScript('vendor/anthropic.js');return new ANT.Anthropic({apiKey:S.settings.claudeKey.trim(),dangerouslyAllowBrowser:true,maxRetries:2,timeout:180000})}
@@ -1725,9 +1746,9 @@ function renderSettings(){
   const fc=document.getElementById('fbCfg');
   if(fc)document.getElementById('fbSave').onclick=async()=>{const c=parseFbConfig(fc.value);if(!c){toast('לא נמצאו apiKey ו־projectId בטקסט');return}S.settings.firebaseConfig=c;await DB.setMeta('settings',S.settings);toast('Firebase חובר. ממשיכים בלשונית שיתוף');setTimeout(()=>location.reload(),900)};
   const fr=document.getElementById('fbClear');if(fr)fr.onclick=async()=>{delete S.settings.firebaseConfig;await DB.setMeta('settings',S.settings);location.reload()};
-  const gk=document.getElementById('gemKey');gk.onchange=async()=>{S.settings.geminiKey=gk.value.trim();S.settings.gemModels=null;if(S.settings.geminiKey)S.settings.aiProvider='gemini';await DB.setMeta('settings',S.settings);toast(S.settings.geminiKey?'מפתח Gemini נשמר':'מפתח Gemini נמחק');const y=scrollY;renderSettings();scrollTo(0,y)};
+  const gk=document.getElementById('gemKey');gk.onchange=async()=>{S.settings.geminiKey=gk.value.trim();S.settings.gemModels=null;S.settings.gemSkip={};S.settings.gemGood='';if(S.settings.geminiKey)S.settings.aiProvider='gemini';await DB.setMeta('settings',S.settings);toast(S.settings.geminiKey?'מפתח Gemini נשמר':'מפתח Gemini נמחק');const y=scrollY;renderSettings();scrollTo(0,y)};
   document.getElementById('gemTest').onclick=async()=>{S.settings.geminiKey=gk.value.trim();S.settings.gemModels=null;await DB.setMeta('settings',S.settings);if(!S.settings.geminiKey){toast('צריך להדביק מפתח Gemini');return}toast('בודק…');
-    try{const ms=await gemModels();if(!ms.length){toast('המפתח תקין, אבל לא נמצא דגם מתאים');return}S.settings.gemModels=ms.slice(0,4);S.settings.aiProvider='gemini';await DB.setMeta('settings',S.settings);toast('המפתח תקין. Gemini ('+ms[0]+') מוכן לקרוא חשבוניות');const y=scrollY;renderSettings();scrollTo(0,y)}
+    try{const ms=await gemModels();if(!ms.length){toast('המפתח תקין, אבל לא נמצא דגם מתאים');return}S.settings.gemModels=ms;S.settings.gemSkip={};S.settings.aiProvider='gemini';await DB.setMeta('settings',S.settings);toast('המפתח תקין. Gemini ('+ms[0]+') מוכן לקרוא חשבוניות');const y=scrollY;renderSettings();scrollTo(0,y)}
     catch(e){toast(e.status?e.message:'אין חיבור ל-Gemini. בדקו את האינטרנט')}};
   document.getElementById('aiFull').onclick=async()=>{
     if(!aiReady()){toast('צריך קודם להדביק מפתח Gemini');return}
