@@ -844,7 +844,8 @@ function openScan(img){
     if(aiReady()){
       const msgs=[(aiProv()==='gemini'?'Gemini':'Claude')+' קורא את החשבונית…','מזהה את המוצרים…','בודק אחריות ונותני אחריות…','מסדר לפי קטגוריות…'];let mi=0,pv=.08;const t0=Date.now();window._aiMsg='';
       const tick=setInterval(()=>{pv=Math.min(.95,pv+.012);const b=document.getElementById('pbar');if(b)b.style.width=Math.round(pv*100)+'%';if(pv>.2*(mi+1)&&mi<msgs.length-1)mi++;const st=document.getElementById('pstat');if(st)st.textContent=(window._aiMsg||msgs[mi])+' · '+Math.round((Date.now()-t0)/1000)+' שנ׳'},700);
-      try{const res=await aiExtract(img);clearInterval(tick);if(cancelled)return;swap(()=>openReview(res,img));return}
+      const ocrP=runOCR(img,()=>{}).catch(e=>{alog('OCR מקומי נכשל: '+(e.message||e));return ''});
+      try{const res=await aiExtract(img);window._aiMsg='מאמת מול הצילום…';const ocr=await Promise.race([ocrP,new Promise(r=>setTimeout(()=>r(''),25000))]);clearInterval(tick);if(cancelled)return;verifyAI(res,ocr);swap(()=>openReview(res,img));return}
       catch(err){clearInterval(tick);if(cancelled)return;console.error('AI',err);alog('נפל לזיהוי בסיסי: '+(err.message||err));draft._aiErr=String(err.message||err);toast(String(err.message||err)+'. עובר לזיהוי הבסיסי');}
     }
     try{
@@ -864,14 +865,15 @@ function openScan(img){
 const AI_MODEL='claude-opus-5-5';
 const nullable=t=>({type:[t,'null']});
 const INVOICE_SCHEMA={type:'object',additionalProperties:false,
-  required:['store_name','store_branch','store_phone','invoice_number','purchase_date_printed','purchase_date','total_paid','items'],
+  required:['full_text','store_name','store_branch','store_phone','invoice_number','purchase_date_printed','purchase_date','total_paid','items'],
   properties:{
+    full_text:{type:'string',description:'the whole document transcribed line by line, exactly as printed'},
     store_name:nullable('string'),store_branch:nullable('string'),store_phone:nullable('string'),
     invoice_number:nullable('string'),purchase_date_printed:{type:['string','null'],description:'the document date exactly as printed, e.g. 23/11/26'},purchase_date:{type:['string','null'],description:'YYYY-MM-DD'},total_paid:nullable('number'),
     items:{type:'array',items:{type:'object',additionalProperties:false,
-      required:['is_product','name','brand','model','serial','quantity','price_paid','category','warranty_months','warranty_source','provider_name','provider_phone','provider_email','provider_website','image_query','image_query_generic'],
+      required:['source_line','is_product','name','brand','model','serial','quantity','price_paid','category','warranty_months','warranty_source','provider_name','provider_phone','provider_email','provider_website','image_query','image_query_generic'],
       properties:{
-        is_product:{type:'boolean'},name:{type:'string'},brand:nullable('string'),model:nullable('string'),serial:nullable('string'),
+        source_line:{type:'string',description:'the item line copied exactly from full_text'},is_product:{type:'boolean'},name:{type:'string'},brand:nullable('string'),model:nullable('string'),serial:nullable('string'),
         quantity:{type:'integer'},price_paid:nullable('number'),
         category:{type:'string',enum:['kitchen','laundry','climate','tv','computer','phone','camera','care','tools','home','kids','sport','car','other']},
         warranty_months:{type:'integer'},warranty_source:{type:'string',enum:['invoice','law_minimum','none']},
@@ -879,9 +881,11 @@ const INVOICE_SCHEMA={type:'object',additionalProperties:false,
         image_query:{type:'string'},image_query_generic:{type:'string'}}}}}};
 const AI_SYSTEM=`You read photos of Israeli purchase invoices and receipts (Hebrew and English) for a warranty-tracking app, and return every line exactly as the schema asks.
 
-Read the whole document carefully, line by line, including small print, before answering.
+Work in two steps.
+Step 1, full_text: transcribe the entire document, top to bottom, one printed line per output line, exactly as printed (Hebrew, English, digits, dates, prices). Do not summarise, translate, fix or skip anything. If a word is unreadable write [?].
+Step 2: fill the other fields only from full_text. Every entry in items must come from a line that is in full_text: copy that line into source_line. Never add an item, a date or a price that is not in full_text. If you are not sure a line is an item, leave it out.
 
-For each line of the invoice return one entry in items:
+For each item line of the invoice return one entry in items:
 - is_product: true for a physical product the customer bought. false for anything else: delivery, shipping, installation, discounts, coupons, gift cards, bags, deposits, "אחריות מורחבת" lines, payment or rounding lines, and notes.
 - name: the product name as printed, cleaned of codes and prices. Keep Hebrew as Hebrew. If the invoice only has a model code, write a readable name (brand + product type + model).
 - brand, model, serial: from the line or the document; null when not printed.
@@ -932,14 +936,14 @@ function sampleInvoice(){const c=document.createElement('canvas');c.width=900;c.
    ['26px Arial','מקרר בוש 4 דלתות KFN96APEA          1     8,490.00'],['22px Arial','   אחריות יבואן רשמי 24 חודשים - BSH שירות'],['26px Arial','מיקרוגל סמסונג MS23K3513AS             1       599.00'],['22px Arial','   אחריות שנה ע״י סמסונג ישראל'],
    ['26px Arial','משלוח והתקנה                             1       250.00'],['26px Arial','הנחת מועדון                                       -300.00'],['26px Arial',' '],['bold 30px Arial','סה״כ לתשלום כולל מע״מ: 9,039.00 ₪']];
   let y=80;for(const [f,t] of L){x.font=f;x.fillText(t,860,y);y+=62}return c.toDataURL('image/jpeg',.9)}
-const GEM_TOTAL=90000; /* the whole smart read gives up after this and falls back to basic OCR */
-function thinkCfg(m){return /gemini-2\.5/.test(m)?{thinkingBudget:/lite/.test(m)?0:512}:/gemini-2\.0/.test(m)?null:{thinkingLevel:'low'}}
+const GEM_TOTAL=110000; /* the whole smart read gives up after this and falls back to basic OCR */
+function thinkCfg(m){return /gemini-2\.5/.test(m)?{thinkingBudget:/lite/.test(m)?1024:2048}:/gemini-2\.0/.test(m)?null:{thinkingLevel:'medium'}}
 function quotaInfo(tx){try{const e=JSON.parse(tx).error||{},d=e.details||[];const q=(d.find(x=>/QuotaFailure/.test(x['@type']))||{}).violations||[];const rd=(d.find(x=>/RetryInfo/.test(x['@type']))||{}).retryDelay;
   return {ids:q.map(v=>(v.quotaId||'')+(v.quotaValue!=null?'='+v.quotaValue:'')).join(','),zero:q.some(v=>String(v.quotaValue)==='0')||/limit: 0\b/.test(e.message||''),daily:q.some(v=>/PerDay/i.test(v.quotaId||'')),retry:rd?parseFloat(rd):0}}catch(_){return {ids:'',zero:/limit: 0\b/.test(tx),daily:/PerDay/i.test(tx),retry:0}}}
 async function geminiExtract(dataUrl){
   const key=S.settings.geminiKey.trim(),t0=Date.now(),left=()=>GEM_TOTAL-(Date.now()-t0);
   const say=m=>{window._aiMsg=m;alog(m)};alog('--- קריאה חדשה, גודל תמונה '+Math.round(dataUrl.length/1024)+'KB');
-  say('מכין את התמונה…');const img=await compress(dataUrl,1600,.85);
+  say('מכין את התמונה…');const img=await compress(dataUrl,2048,.9);
   let models=S.settings.gemModels;
   if(!models||!models.length||!models.some(m=>/lite/.test(m))){say('בודק אילו דגמי Gemini זמינים…');models=await withTO(gemModels(),20000,'Gemini לא ענה בזמן');S.settings.gemModels=models;DB.setMeta('settings',S.settings)}
   if(!models.length)throw new Error('לא נמצא דגם Gemini זמין למפתח הזה');
@@ -947,7 +951,7 @@ async function geminiExtract(dataUrl){
   const skip=S.settings.gemSkip||(S.settings.gemSkip={}),now=Date.now();
   let order=models.filter(m=>!(skip[m]>now));if(S.settings.gemGood&&order.includes(S.settings.gemGood))order=[S.settings.gemGood,...order.filter(m=>m!==S.settings.gemGood)];
   if(!order.length){order=models.slice();alog('כל הדגמים סומנו כחסומים, מנסה שוב את כולם')}
-  const mk=(think)=>{const gc={responseMimeType:'application/json',responseSchema:toOpenApi(INVOICE_SCHEMA),temperature:0.1,maxOutputTokens:12000};if(think)gc.thinkingConfig=think;
+  const mk=(think)=>{const gc={responseMimeType:'application/json',responseSchema:toOpenApi(INVOICE_SCHEMA),temperature:0,maxOutputTokens:16000};if(think)gc.thinkingConfig=think;
     return JSON.stringify({systemInstruction:{parts:[{text:AI_SYSTEM}]},contents:[{role:'user',parts:[{inline_data:{mime_type:'image/jpeg',data:img.split(',')[1]}},{text:'Read this invoice. Return JSON only.'}]}],generationConfig:gc})};
   let last=null,quota=0,busy=[];
   const tryModel=async m=>{
@@ -961,7 +965,7 @@ async function geminiExtract(dataUrl){
       if(r.ok){const j=await r.json(),c=j.candidates&&j.candidates[0];alog('finishReason='+(c&&c.finishReason)+(j.promptFeedback&&j.promptFeedback.blockReason?' block='+j.promptFeedback.blockReason:''));
         const t=c&&c.content&&c.content.parts?c.content.parts.filter(p=>!p.thought).map(p=>p.text||'').join(''):'';
         if(!t){last=new Error(c&&c.finishReason==='MAX_TOKENS'?'החשבונית ארוכה מדי לקריאה אחת':j.promptFeedback&&j.promptFeedback.blockReason?'Gemini סירב לקרוא את התמונה':'Gemini לא החזיר תשובה');return 'bad'}
-        try{const o=JSON.parse(t.replace(/^```(?:json)?\s*|\s*```$/g,''));alog('נמצאו '+((o.items||[]).length)+' שורות, חנות: '+o.store_name);S.settings.gemGood=m;DB.setMeta('settings',S.settings);return {ok:o}}
+        try{const o=JSON.parse(t.replace(/^```(?:json)?\s*|\s*```$/g,''));alog('נמצאו '+((o.items||[]).length)+' שורות, חנות: '+o.store_name+', תאריך: '+o.purchase_date_printed+', טקסט: '+String(o.full_text||'').length+' תווים');o._model=m;S.settings.gemGood=m;DB.setMeta('settings',S.settings);return {ok:o}}
         catch(_){alog('JSON שבור: '+t.slice(0,120));last=new Error('Gemini החזיר תשובה לא תקינה');return 'bad'}}
       const tx=await r.text().catch(()=>'');
       if(r.status===400&&/API.?key/i.test(tx)||r.status===401||r.status===403){alog('שגיאה: '+tx.replace(/\s+/g,' ').slice(0,160));throw new Error('מפתח Gemini לא תקין או נחסם. בדקו אותו בהגדרות')}
@@ -1022,9 +1026,40 @@ function ilDate(raw){ /* Israeli printed date, day first: 3/11/26, 03.11.2026, 2
 function pickDate(res){
   const t=today(),ok=x=>x&&x<=t&&x>=addMonths(t,-120);
   const printed=ilDate(res.purchase_date_printed),model=/^\d{4}-\d{2}-\d{2}$/.test(res.purchase_date||'')?res.purchase_date:'';
+  if(res._datePick)return{date:res._datePick,how:'verified'};
   if(ok(printed))return{date:printed,how:'printed'};
   if(ok(model))return{date:model,how:'model'};
   return{date:t,how:'none'};
+}
+const normT=t=>String(t||'').replace(/[‎‏‪-‮]/g,'').replace(/[״"'׳`.,:;()\[\]{}|\\/*_+=-]/g,' ').replace(/\s+/g,' ').trim().toLowerCase();
+const toks=t=>normT(t).split(' ').filter(w=>w.length>=2);
+function priceForms(v){if(v==null||v==='')return[];const n=Math.abs(+v);if(!n)return[];const f=n.toFixed(2),i=String(Math.round(n));return [...new Set([f,f.replace('.',','),n>=1000?Number(n).toLocaleString('en-US',{minimumFractionDigits:2}):'',Number.isInteger(n)?i:''].filter(Boolean))]}
+function allDates(t){const out=new Set(),re=/(\d{1,2}\s*[./-]\s*\d{1,2}\s*[./-]\s*\d{2,4}|\d{4}-\d{1,2}-\d{1,2})/g;let m;while((m=re.exec(String(t||'').replace(/[‎‏]/g,''))))if(ilDate(m[1]))out.add(ilDate(m[1]));return [...out]}
+function verifyAI(res,ocr){
+  if(String(ocr||'').replace(/\s/g,'').length<120||(String(ocr).match(/\d{2,}/g)||[]).length<4){if(ocr)alog('OCR מקומי חלש מדי לאימות, מתעלם ממנו');ocr=''}
+  const full=normT(res.full_text),ocrN=normT(ocr),ocrDig=String(ocr||'').replace(/\s+/g,''),fullDig=String(res.full_text||'').replace(/\s+/g,'');
+  const ft=new Set(toks(res.full_text)),ot=new Set(toks(ocr));
+  const share=(a,set)=>{const w=toks(a);if(!w.length)return 0;return w.filter(x=>set.has(x)).length/w.length};
+  for(const x of res.items||[]){
+    const line=x.source_line||'';
+    const inFull=!full||!!line&&(full.includes(normT(line))||share(line,ft)>=.7);
+    const pf=priceForms(x.price_paid),priceFull=!full||!pf.length||pf.some(f=>fullDig.includes(f)),priceOcr=pf.some(f=>ocrDig.includes(f));
+    const nameOcr=share([x.name,x.model].join(' '),ot)>=.34||(x.model&&ocrDig.toLowerCase().includes(String(x.model).replace(/\s+/g,'').toLowerCase()));
+    x._checks={inFull,priceFull,priceOcr,nameOcr,ocr:!!ocr};
+    x._ok=inFull&&priceFull&&(!ocr||priceOcr||nameOcr);
+    if(!x._ok)x._why=!inFull?'השורה לא נמצאה בטקסט שנקרא מהחשבונית':!priceFull?'המחיר לא מופיע בחשבונית':'לא הצלחתי לאמת את השורה מול הצילום';
+  }
+  const t=today(),okD=d=>d&&d<=t&&d>=addMonths(t,-120);
+  const fromFull=allDates(res.full_text).filter(okD),fromOcr=allDates(ocr).filter(okD);
+  res._dateCands=[...new Set([...fromFull,...fromOcr])].sort().reverse();
+  const printed=ilDate(res.purchase_date_printed);
+  res._dateOk=!!printed&&(!full||fromFull.includes(printed))&&(!ocr||!fromOcr.length||fromOcr.includes(printed));
+  if(!res._dateOk){const both=fromFull.filter(d=>fromOcr.includes(d));const pick=both.length===1?both[0]:(!ocr||!fromOcr.length)&&fromFull.length===1?fromFull[0]:'';
+    if(pick){res._datePick=pick;res._dateOk=true;alog('תאריך תוקן לפי החשבונית: '+pick)}}
+  const prods=(res.items||[]).filter(x=>x.is_product&&x._ok),sum=(res.items||[]).filter(x=>x._ok).reduce((a,x)=>a+(+x.price_paid||0)*(x.is_product?1:1),0);
+  res._sumOk=!res.total_paid||Math.abs(sum-res.total_paid)<=Math.max(2,res.total_paid*.02);
+  alog('OCR מקומי: '+String(ocr||'').length+' תווים');alog('אימות: '+prods.length+' מוצרים מאומתים מתוך '+(res.items||[]).filter(x=>x.is_product).length+', תאריך '+(res._dateOk?'אומת':'לא אומת')+' ('+res._dateCands.join(',')+'), סכום '+(res._sumOk?'תואם':'לא תואם: '+sum.toFixed(2)+' מול '+res.total_paid)+(ocr?'':', בלי OCR'));
+  return res;
 }
 function aiToItems(res,invoiceId){
   const pd=pickDate(res),group='g_'+uid(),date=pd.date;res._dateHow=pd.how;
@@ -1036,7 +1071,7 @@ function aiToItems(res,invoiceId){
       purchaseDate:date,amount:x.price_paid??'',quantity:x.quantity||1,warrantyMonths:x.warranty_months||0,warrantySource:x.warranty_source,
       providerKey:pr?pr.key:'',providerName:x.provider_name||(pr?pr.name:''),providerPhone:x.provider_phone||(pr&&pr.phone)||'',
       providerEmail:x.provider_email||(pr&&pr.email)||'',providerUrl:x.provider_website?(/^https?:/.test(x.provider_website)?x.provider_website:'https://'+x.provider_website):(pr&&pr.url)||'',
-      imageQuery:x.image_query||'',imageQueryGeneric:x.image_query_generic||'',invoiceId,invoiceGroup:group,_include:x.is_product});
+      imageQuery:x.image_query||'',imageQueryGeneric:x.image_query_generic||'',invoiceId,invoiceGroup:group,_include:x.is_product&&x._ok!==false,_why:x.is_product?x._why||'':'',_line:x.source_line||''});
     return d;
   });
 }
@@ -1048,6 +1083,7 @@ function openReview(res,img){
   if(!products.length&&list.length)list.forEach(d=>d._include=true);
   const cats=CATS.map(c=>`<option value="${c.id}">${c.name}</option>`).join('');
   const card=(d,i)=>`<div class="card rv-item" data-i="${i}">
+    ${d._why?`<p class="hint" style="margin:0 0 8px;color:var(--danger)">⚠ ${esc(d._why)}. לא סומן לשמירה. אם המוצר באמת בחשבונית, מסמנים אותו.</p>`:''}
     <label class="rv-top"><input type="checkbox" class="rv-chk" ${d._include?'checked':''} aria-label="לשמור את ${esc(d.name)}"><span class="pimg" data-q="${esc(d.imageQuery)}" data-qg="${esc(d.imageQueryGeneric)}" data-cat="${d.category}">${catIco(CAT[d.category]||CAT.other,26)}</span>
      <span class="rv-name"><b>${esc(d.name)}</b><span>${d._include?'':'לא מוצר (משלוח, הנחה וכד׳) · '}${money(d.amount)}${d.quantity>1?' · '+d.quantity+' יח׳':''}</span></span></label>
     <div class="rv-fields" ${d._include?'':'hidden'}>
@@ -1065,7 +1101,10 @@ function openReview(res,img){
   openPage(`<div class="page-bar"><button class="icon-btn" data-close aria-label="סגירה">${ico('close',20)}</button><h1>מה נמצא בחשבונית</h1></div>
    <section class="card rv-head"><div><span>חנות</span><b>${esc([res.store_name,res.store_branch].filter(Boolean).join(' · ')||'—')}</b></div><div><span>תאריך קנייה</span><input type="date" id="rvDate" value="${list[0]?list[0].purchaseDate:today()}" max="${today()}" aria-label="תאריך הקנייה" style="font:inherit;font-weight:700;border:1px solid var(--line);border-radius:8px;padding:2px 4px;background:var(--surface);color:var(--ink);width:100%"></div><div><span>סה״כ</span><b>${money(res.total_paid)}</b></div></section>
    <p class="note" id="rvDateWarn" style="margin:12px 0 0;border:1.5px solid var(--warn,#c77)" hidden></p>
-   <p class="note" style="margin:12px 0">${ico('sparkle',16)} ${aiProv()==='gemini'?'Gemini':'Claude'} קרא את החשבונית${res.purchase_date_printed?` (תאריך שהודפס: <b dir="ltr">${esc(res.purchase_date_printed)}</b>)`:''}. סמנו את המוצרים לשמירה ותקנו מה שצריך.</p>
+   ${!res._dateOk&&(res._dateCands||[]).length?`<div class="note" style="margin:12px 0 0"><b>איזה תאריך מופיע בחשבונית?</b> ${res._dateCands.slice(0,4).map(x=>`<button type="button" class="tag" data-dpick="${x}" style="margin:4px 2px;cursor:pointer">${fmtDate(x)}</button>`).join('')}</div>`:''}
+   ${res._sumOk===false?`<p class="note" style="margin:12px 0 0;border:1.5px solid var(--warn,#c77)">סכום השורות לא תואם לסה״כ בחשבונית. כדאי לבדוק שכל המוצרים והמחירים נכונים.</p>`:''}
+   <p class="note" style="margin:12px 0">${ico('sparkle',16)} ${aiProv()==='gemini'?'Gemini':'Claude'} קרא את החשבונית${res._datePick?' (התאריך אומת מול הצילום)':res.purchase_date_printed?` (תאריך שהודפס: <b dir="ltr">${esc(res.purchase_date_printed)}</b>)`:''}. סמנו את המוצרים לשמירה ותקנו מה שצריך.</p>
+   ${res.full_text?`<details class="card" style="padding:10px 14px;margin-bottom:12px"><summary style="cursor:pointer;font-weight:600">הטקסט שנקרא מהחשבונית${res._model?' · '+esc(res._model):''}</summary><pre style="white-space:pre-wrap;font:13px/1.6 inherit;margin:8px 0 0">${esc(res.full_text)}</pre></details>`:''}
    <div class="list" id="rvList">${list.map(card).join('')||'<div class="card empty"><p style="margin:0">לא נמצאו שורות בחשבונית.</p></div>'}</div>
    <button class="btn btn-primary btn-block" id="rvSave" style="margin-top:14px">${ico('check',22,2.2)} <span id="rvCount">שמירת ${count()} מוצרים</span></button>`,pg=>{
     pg.querySelectorAll('.rv-item').forEach(el=>{const d=list[+el.dataset.i];
@@ -1075,8 +1114,9 @@ function openReview(res,img){
     previewImages(pg);
     const refresh=()=>{const dt=pg.querySelector('#rvDate').value;let exp=0;
       pg.querySelectorAll('.rv-item').forEach(el=>{const d=list[+el.dataset.i];const u=el.querySelector('.rv-until');const e=d.warrantyMonths?addMonths(d.purchaseDate,d.warrantyMonths):'';if(u)u.value=e?fmtDate(e):'—';if(d._include&&e&&e<today())exp++});
-      const w=pg.querySelector('#rvDateWarn');const msg=res._dateHow==='none'?'לא הצלחתי לקרוא את תאריך הקנייה, ולכן נרשם היום. כדאי לתקן למעלה.':exp?`לפי התאריך ${fmtDate(dt)} האחריות של ${exp===1?'מוצר אחד':exp+' מוצרים'} כבר הסתיימה. אם התאריך לא נכון, מתקנים אותו למעלה.`:'';
+      const w=pg.querySelector('#rvDateWarn');const msg=res._dateHow==='user'?'':!res._dateOk&&res._dateHow!=='none'?'לא הצלחתי לוודא את תאריך הקנייה מול החשבונית. בדקו אותו למעלה'+(exp?', כי לפי התאריך הזה האחריות כבר הסתיימה.':'.'):res._dateHow==='none'?'לא הצלחתי לקרוא את תאריך הקנייה, ולכן נרשם היום. כדאי לתקן למעלה.':exp?`לפי התאריך ${fmtDate(dt)} האחריות של ${exp===1?'מוצר אחד':exp+' מוצרים'} כבר הסתיימה. אם התאריך לא נכון, מתקנים אותו למעלה.`:'';
       w.hidden=!msg;w.textContent=msg};
+    pg.querySelectorAll('[data-dpick]').forEach(b=>b.onclick=()=>{const i=pg.querySelector('#rvDate');i.value=b.dataset.dpick;i.dispatchEvent(new Event('change'))});
     pg.querySelector('#rvDate').onchange=e=>{const v=e.target.value;if(!/^\d{4}-\d{2}-\d{2}$/.test(v))return;list.forEach(d=>d.purchaseDate=v);res._dateHow='user';refresh()};
     pg.querySelectorAll('[data-k="warrantyMonths"]').forEach(i=>i.addEventListener('input',refresh));
     refresh();
