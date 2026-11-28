@@ -13,7 +13,8 @@
     "@tesseract.js-data/heb": "^1.0.0",
     "@tesseract.js-data/eng": "^1.0.0",
     "firebase": "13.4.0",
-    "@capacitor/local-notifications": "^7.0.0"
+    "@capacitor/local-notifications": "^7.0.0",
+    "@anthropic-ai/sdk": "^1.14.0"
   },
   "devDependencies": {
     "esbuild": "^0.25.0"
