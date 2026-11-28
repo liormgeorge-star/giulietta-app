@@ -1209,7 +1209,7 @@ function reconcile(res){
   if(res._recDone)return res;res._recDone=true;
   const all=res.items||[];
   for(const x of all){x.line_kind=lineKind(x);x.is_product=x.line_kind==='product';if(x.line_kind==='summary'||x.line_kind==='note')x._skip=true}
-  const L=all.filter(x=>x._ok!==false&&!x._skip);
+  const L=all.filter(x=>!x._skip);
   const priced=L.filter(x=>x.line_kind==='product'||x.line_kind==='charge');
   for(const x of priced)x._c={base:Math.max(0,n2(x.price_paid)||0),disc:0,share:0};
   const sameLine=(a,b)=>{a=normT(a);b=normT(b);return !!a&&!!b&&(a===b||a.includes(b)||b.includes(a))};
@@ -1251,6 +1251,7 @@ function reconcile(res){
   const gross=priced.map(x=>net(x)*f),G=gross.reduce((a,x)=>a+x,0);
   /* exact to the agora against the printed total; a larger gap is shown, never hidden */
   let target=G;res._sumOk=true;res._adj=0;
+  if(T>0&&!(G>0))res._sumOk=false;
   if(T>0&&G>0){const gap=T-G;if(Math.abs(gap)<=Math.max(.06,priced.length*.011))target=T;
     else if(Math.abs(gap)<=G*.25){target=T;res._adj=Math.round(gap*100)/100} /* matched to the summary, the gap is listed */
     else res._sumOk=false}
