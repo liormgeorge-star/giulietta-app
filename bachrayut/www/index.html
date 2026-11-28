@@ -564,12 +564,12 @@ function idbKV(mode,key,val){return new Promise((res,rej)=>{const r=indexedDB.op
   r.onsuccess=()=>{const db=r.result;const tx=db.transaction('keyval',mode);const st=tx.objectStore('keyval');const q=mode==='readonly'?st.get(key):st.put(val,key);
     tx.oncomplete=()=>{db.close();res(q.result)};tx.onerror=()=>{db.close();rej(tx.error)}};r.onerror=()=>rej(r.error)})}
 function simdOK(){try{return WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0,1,5,1,96,0,1,123,3,2,1,0,10,10,1,8,0,65,0,253,15,253,98,11]))}catch(e){return false}}
-async function getBuf(url){const r=await fetch(url);if(!r.ok)throw new Error(url+' '+r.status);return new Uint8Array(await r.arrayBuffer())}
+async function getBuf(urls){let last='';for(const url of [].concat(urls)){try{const r=await fetch(url);if(r.ok)return new Uint8Array(await r.arrayBuffer());last=url+' '+r.status}catch(e){last=url+' '+e.message}}throw new Error(last)}
 async function blobUrl(url,type){const r=await fetch(url);if(!r.ok)throw new Error(url+' '+r.status);return URL.createObjectURL(new Blob([await r.blob()],{type}))}
 async function ocrLocalOptions(onProgress){
   const langs=['heb','eng'];
   for(let i=0;i<langs.length;i++){const key=`./${langs[i]}.traineddata`;
-    if(!(await idbKV('readonly',key))){onProgress(.04+.04*i,'מכין את מנוע הזיהוי בעברית (פעם ראשונה בלבד)…');await idbKV('readwrite',key,await getBuf(`${OCR_BASE}lang/${langs[i]}.traineddata.gz`))}}
+    if(!(await idbKV('readonly',key))){onProgress(.04+.04*i,'מכין את מנוע הזיהוי בעברית (פעם ראשונה בלבד)…');await idbKV('readwrite',key,await getBuf([`${OCR_BASE}lang/${langs[i]}.lang`,`${OCR_BASE}lang/${langs[i]}.traineddata.gz`,`${OCR_BASE}lang/${langs[i]}.traineddata`]))}}
   onProgress(.1,'טוען את מנוע הזיהוי…');
   const core=simdOK()?'tesseract-core-simd-lstm.wasm.js':'tesseract-core-lstm.wasm.js';
   const [workerPath,corePath]=await Promise.all([blobUrl(OCR_BASE+'worker.min.js','text/javascript'),blobUrl(OCR_BASE+'core/'+core,'text/javascript')]);
