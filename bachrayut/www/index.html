@@ -105,6 +105,7 @@ body.booted .m-enter{animation:none}
 .item-title{font-weight:700;font-size:16px;line-height:1.3;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
 .item-sub{font-size:13px;color:var(--muted);margin-top:2px;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
 .item-tags{display:flex;gap:6px;margin-top:7px;flex-wrap:wrap}
+.d-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:8px;margin:14px 0 4px}.d-facts>div{background:var(--surface-2);border:1px solid var(--line);border-radius:12px;padding:8px 10px;min-width:0}.d-facts span{display:block;font-size:11.5px;color:var(--ink-2)}.d-facts b{display:block;font-size:15px;overflow-wrap:anywhere}
 .tag{font-size:12px;font-weight:600;padding:3px 9px;border-radius:999px;background:var(--surface-2);color:var(--ink-2);border:1px solid var(--line)}
 .tag.ok{background:var(--accent-soft);color:var(--accent);border-color:transparent}
 .tag.soon{background:var(--warn-soft);color:var(--warn);border-color:transparent}
@@ -560,11 +561,13 @@ const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money=n=>(n||n===0)&&!isNaN(n)?new Intl.NumberFormat('he-IL',{style:'currency',currency:'ILS',maximumFractionDigits:n%1?2:0}).format(n):'—';
 const fmtDate=d=>d?new Date(d+'T00:00:00').toLocaleDateString('he-IL',{day:'numeric',month:'short',year:'numeric'}):'—';
-const today=()=>new Date().toISOString().slice(0,10);
-function addMonths(iso,m){const d=new Date(iso+'T00:00:00');const day=d.getDate();d.setMonth(d.getMonth()+Number(m||0));if(d.getDate()<day)d.setDate(0);return d.toISOString().slice(0,10)}
+const isoLocal=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const today=()=>isoLocal(new Date());
+function addMonths(iso,m){const d=new Date(iso+'T00:00:00');const day=d.getDate();d.setMonth(d.getMonth()+Number(m||0));if(d.getDate()<day)d.setDate(0);return isoLocal(d)}
 function expiryOf(it){return it.expiryDate || (it.purchaseDate&&it.warrantyMonths?addMonths(it.purchaseDate,it.warrantyMonths):'')}
 function daysLeft(it){const e=expiryOf(it);if(!e)return null;return Math.round((new Date(e+'T00:00:00')-new Date(today()+'T00:00:00'))/864e5)}
 function status(it){const d=daysLeft(it);if(d===null)return{k:'ok',t:'ללא תאריך'};if(d<0)return{k:'exp',t:'האחריות הסתיימה'};if(d<=60)return{k:'soon',t:d===0?'מסתיימת היום':`נשארו ${d} ימים`};return{k:'ok',t:'באחריות'}}
+function durLabel(m){m=+m||0;if(!m)return'';if(m===12)return'שנה';if(m===24)return'שנתיים';if(m%12===0)return(m/12)+' שנים';if(m===1)return'חודש';return m+' חודשים'}
 function leftLabel(d){if(d===null)return['—',''];if(d<0)return['פג',''];if(d<60)return[d,'ימים'];const m=Math.round(d/30.4);if(m<24)return[m,'חוד׳'];return[(d/365).toFixed(1).replace('.0',''),'שנים']}
 function pctLeft(it){const e=expiryOf(it);if(!e||!it.purchaseDate)return 1;const a=new Date(it.purchaseDate),b=new Date(e),n=new Date();const p=(b-n)/(b-a);return Math.max(0,Math.min(1,p))}
 const live=()=>S.items.filter(i=>!i.deleted);
@@ -736,7 +739,7 @@ function ringSvg(it,size=52){
 function itemCard(it){
   const c=CAT[it.category]||CAT.other, st=status(it);
   const thumb=it.imageId?`<span class="thumb" data-img="${it.imageId}" style="color:${c.color}">${catIco(c,24)}</span>`:catBadge(c);
-  return `<button class="card item" data-open="${it.id}" aria-label="${esc(it.name)}, ${esc(st.t)}">${thumb}<div style="min-width:0"><div class="item-title">${esc(it.name||'מוצר ללא שם')}</div><div class="item-sub">${esc(it.store||'חנות לא ידועה')} · ${money(it.amount)}</div><div class="item-tags"><span class="tag ${st.k}">${esc(st.t)}</span>${it.addedBy&&it.addedBy!==S.settings.userName?`<span class="tag">נוסף ע״י ${esc(it.addedBy)}</span>`:''}</div></div>${ringSvg(it)}</button>`;
+  return `<button class="card item" data-open="${it.id}" aria-label="${esc(it.name)}, ${esc(st.t)}">${thumb}<div style="min-width:0"><div class="item-title">${esc(it.name||'מוצר ללא שם')}</div><div class="item-sub">${esc(it.store||'חנות לא ידועה')} · ${money(it.amount)}</div><div class="item-tags">${it.warrantyMonths?`<span class="tag">אחריות ${durLabel(it.warrantyMonths)}${it.providerName?' · '+esc(it.providerName):''}</span>`:it.providerName?`<span class="tag">${esc(it.providerName)}</span>`:''}<span class="tag ${st.k}">${esc(st.t)}</span>${it.addedBy&&it.addedBy!==S.settings.userName?`<span class="tag">נוסף ע״י ${esc(it.addedBy)}</span>`:''}</div></div>${ringSvg(it)}</button>`;
 }
 
 /* ---------- home ---------- */
@@ -861,10 +864,10 @@ function openScan(img){
 const AI_MODEL='claude-opus-5-5';
 const nullable=t=>({type:[t,'null']});
 const INVOICE_SCHEMA={type:'object',additionalProperties:false,
-  required:['store_name','store_branch','store_phone','invoice_number','purchase_date','total_paid','items'],
+  required:['store_name','store_branch','store_phone','invoice_number','purchase_date_printed','purchase_date','total_paid','items'],
   properties:{
     store_name:nullable('string'),store_branch:nullable('string'),store_phone:nullable('string'),
-    invoice_number:nullable('string'),purchase_date:{type:['string','null'],description:'YYYY-MM-DD'},total_paid:nullable('number'),
+    invoice_number:nullable('string'),purchase_date_printed:{type:['string','null'],description:'the document date exactly as printed, e.g. 23/11/26'},purchase_date:{type:['string','null'],description:'YYYY-MM-DD'},total_paid:nullable('number'),
     items:{type:'array',items:{type:'object',additionalProperties:false,
       required:['is_product','name','brand','model','serial','quantity','price_paid','category','warranty_months','warranty_source','provider_name','provider_phone','provider_email','provider_website','image_query','image_query_generic'],
       properties:{
@@ -888,7 +891,8 @@ For each line of the invoice return one entry in items:
 - provider_name: who gives the warranty, as written (the official importer, lab or service company, for example "המילטון", "יבואן רשמי - ...", "שירות CSB"); if only the store is responsible, the store. provider_phone, provider_email, provider_website only when printed on the document.
 - image_query: a short English search phrase for a photo of this exact product (brand + model + product type). image_query_generic: two or three English words for a generic photo of this kind of product (for example "handheld vacuum cleaner").
 
-Also return the store name as printed (its trade name, not the legal entity, for example "KSP" rather than "קיי אס פי מחשבים בע"מ"), the branch, the store phone, the invoice number, the purchase date as YYYY-MM-DD (Israeli dates are day/month/year) and the total paid.
+Also return the store name as printed (its trade name, not the legal entity, for example "KSP" rather than "קיי אס פי מחשבים בע"מ"), the branch, the store phone, the invoice number and the total paid.
+The purchase date is the date the document was issued (labels such as "תאריך", "תאריך הפקה", "תאריך מסמך", "תאריך חשבונית", "Date"), not a due date, delivery date, card expiry, print time or a date inside a warranty note. Copy it into purchase_date_printed exactly as printed. Israeli documents write dates day first: 03/11/26 is 3 November 2026, and a two-digit year means 20YY. Then give the same date as purchase_date in YYYY-MM-DD. Read each digit carefully; if the year is unclear, prefer the year closest to today.
 Do not invent anything that is not on the document, apart from the rules above for warranty_months, category and the image phrases.`;
 function aiProv(){const g=!!(S.settings.geminiKey||'').trim(),c=!!(S.settings.claudeKey||'').trim();if(S.settings.aiProvider==='claude'&&c)return'claude';if(S.settings.aiProvider==='gemini'&&g)return'gemini';return g?'gemini':c?'claude':''}
 function aiReady(){return !!aiProv()}
@@ -1011,8 +1015,19 @@ function matchProvider(name,brand){
   const v=(' '+[name,brand].filter(Boolean).join(' ')+' ').toLowerCase();
   return PROVIDERS.find(p=>p.brands.some(b=>v.includes(b.trim().toLowerCase()))||(name&&v.includes(p.name.toLowerCase())))||null;
 }
+function ilDate(raw){ /* Israeli printed date, day first: 3/11/26, 03.11.2026, 2026-11-03 */
+  const t=String(raw||'').replace(/[‎‏]/g,'');let m=t.match(/(\d{4})[-./](\d{1,2})[-./](\d{1,2})/);
+  let y,mo,d;if(m){y=+m[1];mo=+m[2];d=+m[3]}else{m=t.match(/(\d{1,2})\s*[-./]\s*(\d{1,2})\s*[-./]\s*(\d{2,4})/);if(!m)return'';d=+m[1];mo=+m[2];y=+m[3];if(y<100)y+=2000}
+  if(mo<1||mo>12||d<1||d>31||y<2000)return'';const dt=new Date(y,mo-1,d);return dt.getMonth()===mo-1?isoLocal(dt):''}
+function pickDate(res){
+  const t=today(),ok=x=>x&&x<=t&&x>=addMonths(t,-120);
+  const printed=ilDate(res.purchase_date_printed),model=/^\d{4}-\d{2}-\d{2}$/.test(res.purchase_date||'')?res.purchase_date:'';
+  if(ok(printed))return{date:printed,how:'printed'};
+  if(ok(model))return{date:model,how:'model'};
+  return{date:t,how:'none'};
+}
 function aiToItems(res,invoiceId){
-  const group='g_'+uid(),date=/^\d{4}-\d{2}-\d{2}$/.test(res.purchase_date||'')&&res.purchase_date<=today()?res.purchase_date:today();
+  const pd=pickDate(res),group='g_'+uid(),date=pd.date;res._dateHow=pd.how;
   const store=[res.store_name,res.store_branch].filter(Boolean).join(' ').trim();
   return (res.items||[]).map(x=>{
     const d=newDraft(),pr=matchProvider(x.provider_name,x.brand);
@@ -1040,7 +1055,7 @@ function openReview(res,img){
      <div class="grid2"><label class="field"><span>קטגוריה</span><select data-k="category">${cats.replace(`value="${d.category}"`,`value="${d.category}" selected`)}</select></label>
       <label class="field"><span>סכום (₪)</span><input data-k="amount" inputmode="decimal" value="${esc(d.amount)}"></label></div>
      <div class="grid2"><label class="field"><span>אחריות (חודשים)</span><input data-k="warrantyMonths" inputmode="numeric" value="${esc(d.warrantyMonths)}"></label>
-      <label class="field"><span>עד</span><input value="${d.warrantyMonths?fmtDate(addMonths(d.purchaseDate,d.warrantyMonths)):'—'}" disabled></label></div>
+      <label class="field"><span>עד</span><input class="rv-until" value="${d.warrantyMonths?fmtDate(addMonths(d.purchaseDate,d.warrantyMonths)):'—'}" disabled></label></div>
      ${d.warrantySource==='law_minimum'?`<p class="hint" style="margin:-6px 2px 10px">לא נכתבה אחריות בחשבונית. סומנה שנה לפי חוק הגנת הצרכן.</p>`:''}
      <label class="field"><span>נותן האחריות</span><input data-k="providerName" value="${esc(d.providerName)}" placeholder="יבואן, מעבדה או החנות"></label>
      <div class="grid2"><label class="field"><span>טלפון</span><input data-k="providerPhone" dir="ltr" style="text-align:right" value="${esc(d.providerPhone)}"></label>
@@ -1048,8 +1063,9 @@ function openReview(res,img){
     </div></div>`;
   const count=()=>list.filter(d=>d._include).length;
   openPage(`<div class="page-bar"><button class="icon-btn" data-close aria-label="סגירה">${ico('close',20)}</button><h1>מה נמצא בחשבונית</h1></div>
-   <section class="card rv-head"><div><span>חנות</span><b>${esc([res.store_name,res.store_branch].filter(Boolean).join(' · ')||'—')}</b></div><div><span>תאריך</span><b>${fmtDate(list[0]?list[0].purchaseDate:today())}</b></div><div><span>סה״כ</span><b>${money(res.total_paid)}</b></div></section>
-   <p class="note" style="margin:12px 0">${ico('sparkle',16)} ${aiProv()==='gemini'?'Gemini':'Claude'} קרא את החשבונית. סמנו את המוצרים לשמירה ותקנו מה שצריך.</p>
+   <section class="card rv-head"><div><span>חנות</span><b>${esc([res.store_name,res.store_branch].filter(Boolean).join(' · ')||'—')}</b></div><div><span>תאריך קנייה</span><input type="date" id="rvDate" value="${list[0]?list[0].purchaseDate:today()}" max="${today()}" aria-label="תאריך הקנייה" style="font:inherit;font-weight:700;border:1px solid var(--line);border-radius:8px;padding:2px 4px;background:var(--surface);color:var(--ink);width:100%"></div><div><span>סה״כ</span><b>${money(res.total_paid)}</b></div></section>
+   <p class="note" id="rvDateWarn" style="margin:12px 0 0;border:1.5px solid var(--warn,#c77)" hidden></p>
+   <p class="note" style="margin:12px 0">${ico('sparkle',16)} ${aiProv()==='gemini'?'Gemini':'Claude'} קרא את החשבונית${res.purchase_date_printed?` (תאריך שהודפס: <b dir="ltr">${esc(res.purchase_date_printed)}</b>)`:''}. סמנו את המוצרים לשמירה ותקנו מה שצריך.</p>
    <div class="list" id="rvList">${list.map(card).join('')||'<div class="card empty"><p style="margin:0">לא נמצאו שורות בחשבונית.</p></div>'}</div>
    <button class="btn btn-primary btn-block" id="rvSave" style="margin-top:14px">${ico('check',22,2.2)} <span id="rvCount">שמירת ${count()} מוצרים</span></button>`,pg=>{
     pg.querySelectorAll('.rv-item').forEach(el=>{const d=list[+el.dataset.i];
@@ -1057,6 +1073,13 @@ function openReview(res,img){
       el.querySelectorAll('[data-k]').forEach(inp=>inp.oninput=inp.onchange=()=>{const k=inp.dataset.k;d[k]=k==='amount'?parseFloat(inp.value.replace(/[^\d.]/g,''))||'':k==='warrantyMonths'?parseInt(inp.value)||0:inp.value;if(k==='name')el.querySelector('.rv-name b').textContent=inp.value;if(k==='providerName'){const p=matchProvider(inp.value,d.brand);if(p){d.providerKey=p.key;if(!d.providerPhone){d.providerPhone=p.phone||'';const ph=el.querySelector('[data-k=providerPhone]');if(ph)ph.value=d.providerPhone}d.providerUrl=d.providerUrl||p.url||'';d.providerEmail=d.providerEmail||p.email||''}}});
     });
     previewImages(pg);
+    const refresh=()=>{const dt=pg.querySelector('#rvDate').value;let exp=0;
+      pg.querySelectorAll('.rv-item').forEach(el=>{const d=list[+el.dataset.i];const u=el.querySelector('.rv-until');const e=d.warrantyMonths?addMonths(d.purchaseDate,d.warrantyMonths):'';if(u)u.value=e?fmtDate(e):'—';if(d._include&&e&&e<today())exp++});
+      const w=pg.querySelector('#rvDateWarn');const msg=res._dateHow==='none'?'לא הצלחתי לקרוא את תאריך הקנייה, ולכן נרשם היום. כדאי לתקן למעלה.':exp?`לפי התאריך ${fmtDate(dt)} האחריות של ${exp===1?'מוצר אחד':exp+' מוצרים'} כבר הסתיימה. אם התאריך לא נכון, מתקנים אותו למעלה.`:'';
+      w.hidden=!msg;w.textContent=msg};
+    pg.querySelector('#rvDate').onchange=e=>{const v=e.target.value;if(!/^\d{4}-\d{2}-\d{2}$/.test(v))return;list.forEach(d=>d.purchaseDate=v);res._dateHow='user';refresh()};
+    pg.querySelectorAll('[data-k="warrantyMonths"]').forEach(i=>i.addEventListener('input',refresh));
+    refresh();
     pg.querySelector('#rvSave').onclick=async()=>{
       const keep=list.filter(d=>d._include&&d.name.trim());
       if(!keep.length){toast('לא סומן אף מוצר');return}
@@ -1198,6 +1221,7 @@ async function openDetail(id){
   const ro=!!it.readOnly||Cloud.viewer();
   openPage(`<div class="page-bar"><button class="icon-btn" data-close aria-label="חזרה">${ico('back',20)}</button><h1 class="sr">${esc(it.name)}</h1><span style="flex:1"></span>${ro?'':`<button class="icon-btn" id="dEdit" aria-label="עריכה">${ico('edit',20)}</button>`}<button class="icon-btn" id="dShare" aria-label="שיתוף המוצר">${ico('share',20)}</button></div>
   <section class="card d-hero m-enter">${it.imageId?`<div class="d-photo" data-img="${it.imageId}"></div>${it.imageAuto?'<span class="d-photo-note">תמונה להמחשה</span>':''}`:''}<div class="d-top">${catBadge(c,56)}<div style="min-width:0;flex:1"><h2 class="d-title" style="${(it.name||'').length>26?'font-size:20px':(it.name||'').length>16?'font-size:23px':''}">${esc(it.name)}</h2><div class="d-cat">${c.name}${it.brand?' · '+esc(it.brand):''}</div></div>${ringSvg(it,64)}</div>
+   <div class="d-facts"><div><span>תקופת אחריות</span><b>${it.warrantyMonths?durLabel(it.warrantyMonths):'לא צוינה'}</b></div><div><span>נותן האחריות</span><b>${esc(it.providerName||'לא צוין')}</b></div>${it.providerPhone||(prov&&prov.phone)?`<div><span>טלפון שירות</span><b dir="ltr">${esc(it.providerPhone||prov.phone)}</b></div>`:''}</div>
    <div class="timeline"><div class="tl-bar" aria-hidden="true"><i style="width:${(1-pct)*100}%;background:${st.k==='exp'?'var(--danger)':st.k==='soon'?'var(--warn)':'var(--accent)'}"></i></div>
    <div class="tl-labels"><div><span>נקנה</span><b>${fmtDate(it.purchaseDate)}</b></div><div style="text-align:center"><span class="tag ${st.k}">${esc(dl!==null&&dl>=0&&st.k==='ok'?`עוד ${leftLabel(dl).join(' ')}`:st.t)}</span></div><div style="text-align:left"><span>אחריות עד</span><b>${fmtDate(expiryOf(it))}</b></div></div></div>
   </section>
