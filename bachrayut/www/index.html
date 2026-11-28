@@ -838,7 +838,7 @@ function openScan(img){
     let cancelled=false;
     pg.querySelector('#skipOcr').onclick=()=>{cancelled=true;swap(()=>openEditor(draft,true))};
     if(aiReady()){
-      const msgs=['Claude קורא את החשבונית…','מזהה את המוצרים…','בודק אחריות ונותני אחריות…','מסדר לפי קטגוריות…'];let mi=0,pv=.08;
+      const msgs=[(aiProv()==='gemini'?'Gemini':'Claude')+' קורא את החשבונית…','מזהה את המוצרים…','בודק אחריות ונותני אחריות…','מסדר לפי קטגוריות…'];let mi=0,pv=.08;
       const tick=setInterval(()=>{pv=Math.min(.92,pv+.03);const b=document.getElementById('pbar');if(b)b.style.width=Math.round(pv*100)+'%';if(pv>.2*(mi+1)&&mi<msgs.length-1)mi++;const st=document.getElementById('pstat');if(st)st.textContent=msgs[mi]},700);
       try{const res=await aiExtract(img);clearInterval(tick);if(cancelled)return;swap(()=>openReview(res,img));return}
       catch(err){clearInterval(tick);if(cancelled)return;console.error('AI',err);toast(String(err.message||err)+'. עובר לזיהוי הבסיסי');}
@@ -889,9 +889,64 @@ For each line of the invoice return one entry in items:
 
 Also return the store name as printed (its trade name, not the legal entity, for example "KSP" rather than "קיי אס פי מחשבים בע"מ"), the branch, the store phone, the invoice number, the purchase date as YYYY-MM-DD (Israeli dates are day/month/year) and the total paid.
 Do not invent anything that is not on the document, apart from the rules above for warranty_months, category and the image phrases.`;
-function aiReady(){return !!(S.settings.claudeKey||'').trim()}
+function aiProv(){const g=!!(S.settings.geminiKey||'').trim(),c=!!(S.settings.claudeKey||'').trim();if(S.settings.aiProvider==='claude'&&c)return'claude';if(S.settings.aiProvider==='gemini'&&g)return'gemini';return g?'gemini':c?'claude':''}
+function aiReady(){return !!aiProv()}
+/* ---------- Gemini (free tier), same transport as Giulietta: native HTTP first, then fetch ---------- */
+const GEM_URL='https://generativelanguage.googleapis.com/v1beta/';
+function withTO(p,ms,msg){return Promise.race([p,new Promise((_,rej)=>setTimeout(()=>rej(new Error(msg)),ms))])}
+async function netFetch(url,opts){
+  const pl=window.Capacitor&&Capacitor.Plugins&&Capacitor.Plugins.CapacitorHttp;
+  if(pl&&pl.request&&window.Capacitor.isNativePlatform&&Capacitor.isNativePlatform()){
+    try{let data;try{data=opts.body?JSON.parse(opts.body):undefined}catch(_){data=opts.body}
+      const r=await withTO(pl.request({url,method:opts.method||'GET',headers:opts.headers||{},data,connectTimeout:20000,readTimeout:110000}),120000,'Gemini לא ענה בזמן');
+      return {ok:r.status>=200&&r.status<300,status:r.status,json:async()=>typeof r.data==='string'?JSON.parse(r.data):r.data,text:async()=>typeof r.data==='string'?r.data:JSON.stringify(r.data)};
+    }catch(e){if(/בזמן/.test(e.message))throw e}
+  }
+  return withTO(fetch(url,opts),120000,'Gemini לא ענה בזמן');
+}
+function toOpenApi(sc){ /* JSON Schema → Gemini responseSchema (OpenAPI subset) */
+  const o={};let t=sc.type;if(Array.isArray(t)){if(t.includes('null'))o.nullable=true;t=t.find(x=>x!=='null')}
+  o.type=t.toUpperCase();if(sc.description)o.description=sc.description;if(sc.enum)o.enum=sc.enum;
+  if(sc.properties){o.properties={};for(const k in sc.properties)o.properties[k]=toOpenApi(sc.properties[k]);o.required=sc.required||[];o.propertyOrdering=Object.keys(sc.properties)}
+  if(sc.items)o.items=toOpenApi(sc.items);return o}
+async function gemModels(){
+  const r=await netFetch(GEM_URL+'models?pageSize=200',{method:'GET',headers:{'x-goog-api-key':S.settings.geminiKey.trim()}});
+  if(!r.ok){const e=new Error(r.status===400||r.status===401||r.status===403?'מפתח Gemini לא תקין':'שגיאה מ-Gemini ('+r.status+')');e.status=r.status;throw e}
+  const names=((await r.json()).models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes('generateContent')).map(m=>String(m.name).replace(/^models\//,''));
+  const ver=n=>{const m=n.match(/gemini-(\d+(?:\.\d+)?)/);return m?+m[1]:0};
+  const flash=names.filter(n=>/^gemini-[\d.]+-flash$/.test(n)).sort((a,b)=>ver(b)-ver(a));
+  return [...(names.includes('gemini-flash-latest')?['gemini-flash-latest']:[]),...flash,...names.filter(n=>n==='gemini-flash-lite-latest'||/^gemini-[\d.]+-flash-lite$/.test(n)).sort((a,b)=>ver(b)-ver(a))];
+}
+async function geminiExtract(dataUrl){
+  const key=S.settings.geminiKey.trim(),img=await compress(dataUrl,2000,.88);
+  let models=S.settings.gemModels;if(!models||!models.length){models=(await gemModels()).slice(0,4);S.settings.gemModels=models;DB.setMeta('settings',S.settings)}
+  if(!models.length)throw new Error('לא נמצא דגם Gemini זמין למפתח הזה');
+  const body=JSON.stringify({systemInstruction:{parts:[{text:AI_SYSTEM}]},
+    contents:[{role:'user',parts:[{inline_data:{mime_type:'image/jpeg',data:img.split(',')[1]}},{text:'Read this invoice. Return JSON only.'}]}],
+    generationConfig:{responseMimeType:'application/json',responseSchema:toOpenApi(INVOICE_SCHEMA),temperature:0.1,maxOutputTokens:16000}});
+  let last=null;
+  for(const m of models){
+    for(let at=0;at<2;at++){
+      let r;try{r=await netFetch(GEM_URL+'models/'+encodeURIComponent(m)+':generateContent',{method:'POST',headers:{'content-type':'application/json','x-goog-api-key':key},body})}
+      catch(e){last=new Error(/בזמן/.test(e.message)?e.message:'אין חיבור ל-Gemini. בדקו את האינטרנט');break}
+      if(r.ok){const j=await r.json(),c=j.candidates&&j.candidates[0];
+        const t=c&&c.content&&c.content.parts?c.content.parts.map(p=>p.text||'').join(''):'';
+        if(!t){last=new Error(c&&c.finishReason==='MAX_TOKENS'?'החשבונית ארוכה מדי לקריאה אחת':'Gemini לא החזיר תשובה');break}
+        try{return JSON.parse(t.replace(/^```(?:json)?\s*|\s*```$/g,''))}catch(_){last=new Error('Gemini החזיר תשובה לא תקינה');break}}
+      const tx=await r.text().catch(()=>'');
+      if(r.status===400&&/API.?key/i.test(tx)||r.status===401||r.status===403)throw new Error('מפתח Gemini לא תקין. בדקו אותו בהגדרות');
+      if(r.status===429){last=new Error('הגעתם למכסה החינמית של Gemini לעכשיו. נסו שוב מאוחר יותר');break}
+      if(r.status===404){S.settings.gemModels=null;last=new Error('הדגם של Gemini לא זמין');break}
+      last=new Error('שגיאה מ-Gemini ('+r.status+')');
+      if(r.status>=500&&at===0){await new Promise(z=>setTimeout(z,1500));continue}
+      break;
+    }
+  }
+  throw last||new Error('אין תשובה מ-Gemini');
+}
 async function aiClient(){if(!window.ANT)await loadScript('vendor/anthropic.js');return new ANT.Anthropic({apiKey:S.settings.claudeKey.trim(),dangerouslyAllowBrowser:true,maxRetries:2,timeout:180000})}
 async function aiExtract(dataUrl){
+  if(aiProv()==='gemini')return geminiExtract(dataUrl);
   const client=await aiClient(),A=ANT.Anthropic;
   const img=await compress(dataUrl,1568,.88);
   let r;
@@ -957,7 +1012,7 @@ function openReview(res,img){
   const count=()=>list.filter(d=>d._include).length;
   openPage(`<div class="page-bar"><button class="icon-btn" data-close aria-label="סגירה">${ico('close',20)}</button><h1>מה נמצא בחשבונית</h1></div>
    <section class="card rv-head"><div><span>חנות</span><b>${esc([res.store_name,res.store_branch].filter(Boolean).join(' · ')||'—')}</b></div><div><span>תאריך</span><b>${fmtDate(list[0]?list[0].purchaseDate:today())}</b></div><div><span>סה״כ</span><b>${money(res.total_paid)}</b></div></section>
-   <p class="note" style="margin:12px 0">${ico('sparkle',16)} Claude קרא את החשבונית. סמנו את המוצרים לשמירה ותקנו מה שצריך.</p>
+   <p class="note" style="margin:12px 0">${ico('sparkle',16)} ${aiProv()==='gemini'?'Gemini':'Claude'} קרא את החשבונית. סמנו את המוצרים לשמירה ותקנו מה שצריך.</p>
    <div class="list" id="rvList">${list.map(card).join('')||'<div class="card empty"><p style="margin:0">לא נמצאו שורות בחשבונית.</p></div>'}</div>
    <button class="btn btn-primary btn-block" id="rvSave" style="margin-top:14px">${ico('check',22,2.2)} <span id="rvCount">שמירת ${count()} מוצרים</span></button>`,pg=>{
     pg.querySelectorAll('.rv-item').forEach(el=>{const d=list[+el.dataset.i];
@@ -1609,10 +1664,15 @@ function renderSettings(){
    <div class="skins" role="group" aria-label="עיצוב האפליקציה">${SKINS.map(skinCard).join('')}</div>
    <div class="sec-head"><h2>בהיר או כהה</h2></div>
    ${(SKINS.find(k=>k.id===(S.settings.skin||'forest'))||{}).fixed?`<p class="note">העיצוב הזה כהה תמיד.</p>`:`<div class="seg" role="group" aria-label="בהיר או כהה">${[['auto','לפי המכשיר'],['light','בהיר'],['dark','כהה']].map(([k,l])=>`<button data-t="${k}" aria-pressed="${S.settings.theme===k}">${l}</button>`).join('')}</div>`}
-   <div class="sec-head"><h2>זיהוי חכם עם Claude</h2><span class="meta">${aiReady()?'פעיל':'כבוי'}</span></div>
-   <section class="card form-card"><label class="field"><span>מפתח API של Claude</span><input id="aiKey" type="password" autocomplete="off" dir="ltr" style="text-align:right" placeholder="sk-ant-…" value="${esc(S.settings.claudeKey||'')}"></label>
-    <p class="hint" style="margin:-4px 2px 12px">אותו מפתח שמוגדר באפליקציית ג'ולייטה. עם המפתח, Claude קורא את כל החשבונית: כל מוצר, הקטגוריה שלו, האחריות ונותן האחריות. המפתח נשמר רק בטלפון הזה, והחשבונית נשלחת ל-Claude רק כשמצלמים. כל קריאה מחויבת בחשבון ה-API שלך.</p>
-    <button class="btn btn-ghost btn-block btn-sm" id="aiTest" style="margin-bottom:12px">${ico('sparkle',18)} בדיקת המפתח</button></section>
+   <div class="sec-head"><h2>זיהוי חכם של חשבוניות</h2><span class="meta">${aiProv()==='gemini'?'פעיל · Gemini':aiProv()==='claude'?'פעיל · Claude':'כבוי'}</span></div>
+   <section class="card form-card">
+    ${S.settings.geminiKey&&S.settings.claudeKey?`<div class="seg" role="group" aria-label="מי קורא את החשבוניות" style="margin-bottom:12px">${[['gemini','Gemini (חינם)'],['claude','Claude']].map(([k,l])=>`<button data-aip="${k}" aria-pressed="${aiProv()===k}">${l}</button>`).join('')}</div>`:''}
+    <label class="field"><span>מפתח Gemini · חינמי</span><input id="gemKey" type="password" autocomplete="off" dir="ltr" style="text-align:right" placeholder="AIza…" value="${esc(S.settings.geminiKey||'')}"></label>
+    <p class="hint" style="margin:-4px 2px 10px">מקבלים בחינם ב-<a href="#" onclick="openExt('https://aistudio.google.com/apikey');return false">aistudio.google.com/apikey</a>: נכנסים עם חשבון גוגל ← Create API key ← מעתיקים ומדביקים כאן. בלי כרטיס אשראי. במסלול החינמי יש מכסה יומית, וגוגל רשאית להשתמש בתוכן הבקשות לשיפור המוצרים שלה.</p>
+    <button class="btn btn-ghost btn-block btn-sm" id="gemTest" style="margin-bottom:14px">${ico('sparkle',18)} בדיקת מפתח Gemini</button>
+    <label class="field"><span>מפתח Claude · בתשלום, לא חובה</span><input id="aiKey" type="password" autocomplete="off" dir="ltr" style="text-align:right" placeholder="sk-ant-…" value="${esc(S.settings.claudeKey||'')}"></label>
+    <p class="hint" style="margin:-4px 2px 12px">מ-console.anthropic.com, דורש יתרה בחשבון. המפתחות נשמרים רק בטלפון הזה, והחשבונית נשלחת רק כשמצלמים.</p>
+    <button class="btn btn-ghost btn-block btn-sm" id="aiTest" style="margin-bottom:12px">${ico('sparkle',18)} בדיקת מפתח Claude</button></section>
    <div class="sec-head"><h2>התראות</h2>${Notif.P()?'':'<span class="meta">באפליקציה בטלפון</span>'}</div>
    <section class="card" style="overflow:hidden">
     <label class="row-link sw-row"><span class="ri">${ico('bell',20)}</span><div><b>לפני שאחריות מסתיימת</b><span>תזכורת לכל מוצר, גם כשהאפליקציה סגורה</span></div><input type="checkbox" class="sw" id="nExp" ${ns.expiry?'checked':''} aria-label="תזכורת לפני שאחריות מסתיימת"></label>
@@ -1645,8 +1705,13 @@ function renderSettings(){
   const fc=document.getElementById('fbCfg');
   if(fc)document.getElementById('fbSave').onclick=async()=>{const c=parseFbConfig(fc.value);if(!c){toast('לא נמצאו apiKey ו־projectId בטקסט');return}S.settings.firebaseConfig=c;await DB.setMeta('settings',S.settings);toast('Firebase חובר. ממשיכים בלשונית שיתוף');setTimeout(()=>location.reload(),900)};
   const fr=document.getElementById('fbClear');if(fr)fr.onclick=async()=>{delete S.settings.firebaseConfig;await DB.setMeta('settings',S.settings);location.reload()};
-  const ak=document.getElementById('aiKey');ak.onchange=async()=>{S.settings.claudeKey=ak.value.trim();await DB.setMeta('settings',S.settings);toast(S.settings.claudeKey?'המפתח נשמר':'הזיהוי החכם כבוי');const y=scrollY;renderSettings();scrollTo(0,y)};
-  document.getElementById('aiTest').onclick=async()=>{S.settings.claudeKey=ak.value.trim();await DB.setMeta('settings',S.settings);if(!aiReady()){toast('צריך להדביק מפתח');return}toast('בודק…');
+  const gk=document.getElementById('gemKey');gk.onchange=async()=>{S.settings.geminiKey=gk.value.trim();S.settings.gemModels=null;if(S.settings.geminiKey)S.settings.aiProvider='gemini';await DB.setMeta('settings',S.settings);toast(S.settings.geminiKey?'מפתח Gemini נשמר':'מפתח Gemini נמחק');const y=scrollY;renderSettings();scrollTo(0,y)};
+  document.getElementById('gemTest').onclick=async()=>{S.settings.geminiKey=gk.value.trim();S.settings.gemModels=null;await DB.setMeta('settings',S.settings);if(!S.settings.geminiKey){toast('צריך להדביק מפתח Gemini');return}toast('בודק…');
+    try{const ms=await gemModels();if(!ms.length){toast('המפתח תקין, אבל לא נמצא דגם מתאים');return}S.settings.gemModels=ms.slice(0,4);S.settings.aiProvider='gemini';await DB.setMeta('settings',S.settings);toast('המפתח תקין. Gemini ('+ms[0]+') מוכן לקרוא חשבוניות');const y=scrollY;renderSettings();scrollTo(0,y)}
+    catch(e){toast(e.status?e.message:'אין חיבור ל-Gemini. בדקו את האינטרנט')}};
+  app.querySelectorAll('[data-aip]').forEach(b=>b.onclick=async()=>{S.settings.aiProvider=b.dataset.aip;await DB.setMeta('settings',S.settings);const y=scrollY;renderSettings();scrollTo(0,y)});
+  const ak=document.getElementById('aiKey');ak.onchange=async()=>{S.settings.claudeKey=ak.value.trim();if(S.settings.claudeKey&&!S.settings.geminiKey)S.settings.aiProvider='claude';await DB.setMeta('settings',S.settings);toast(S.settings.claudeKey?'המפתח נשמר':'הזיהוי החכם כבוי');const y=scrollY;renderSettings();scrollTo(0,y)};
+  document.getElementById('aiTest').onclick=async()=>{S.settings.claudeKey=ak.value.trim();await DB.setMeta('settings',S.settings);if(!S.settings.claudeKey){toast('צריך להדביק מפתח Claude');return}toast('בודק…');
     try{const c=await aiClient();await c.models.retrieve(AI_MODEL);toast('המפתח תקין. Claude מוכן לקרוא חשבוניות')}catch(e){const A=ANT.Anthropic;toast(e instanceof A.AuthenticationError?'המפתח לא תקין':e instanceof A.APIConnectionError?'אין חיבור ל-Claude':'שגיאה: '+String(e.message).slice(0,60))}};
   const saveN=async()=>{await DB.setMeta('settings',S.settings);Notif.soon()};
   document.getElementById('nExp').onchange=async e=>{ns.expiry=e.target.checked;document.getElementById('nOpts').hidden=!ns.expiry;if(ns.expiry&&Notif.P()&&!(await Notif.perm(true)))toast('צריך לאשר התראות בהגדרות הטלפון');await saveN()};
