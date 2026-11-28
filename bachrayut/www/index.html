@@ -1173,15 +1173,29 @@ function lineKind(x){
   return p?'charge':'note'}
 /* the totals area as printed, read straight from the transcription */
 const AMT_RE=/-?\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|-?\d+\.\d{1,2}|-?\d+/g;
-function lastAmt(line){const m=String(line).replace(/(\d)\s+(?=\d{3}\b)/g,'$1').replace(/\d{1,2}(?:\.\d+)?\s*%/g,' ').match(AMT_RE);if(!m)return null;const v=+m[m.length-1].replace(/,/g,'');return isNaN(v)?null:v}
+function lastAmt(line){const m=String(line).replace(/(\d)\s+(?=\d{3}\b)/g,'$1').replace(/(?<![\d.,])\d{1,2}(?:\.\d+)?\s*%|%\s*\d{1,2}(?:\.\d+)?(?![\d.,])/g,' ').match(AMT_RE);if(!m)return null;const v=+m[m.length-1].replace(/,/g,'');return isNaN(v)?null:v}
+const PCT_RE=/(?<![\d.,])(\d{1,2}(?:\.\d+)?)\s*%|%\s*(\d{1,2}(?:\.\d+)?)(?![\d.,])/;
 function readSummary(full){
-  const o={};for(const raw of String(full||'').split(/\n+/)){const l=raw.replace(/[‎‏]/g,'');if(!l.trim())continue;const v=lastAmt(l);if(v==null)continue;
-    const vatWord=/מע["״'`]?\s*מ|\bvat\b/i.test(l),pc=l.match(/(\d{1,2}(?:\.\d+)?)\s*%/);
-    if(vatWord&&/לפני|ללא|חייב|before|excl|net/i.test(l))o.sub=Math.abs(v);
-    else if(vatWord&&/מתוכו|מזה|כלול|includ/i.test(l)&&!/לתשלום|total/i.test(l)){o.vatIn=Math.abs(v);if(pc)o.pct=+pc[1]}
-    else if(vatWord&&!/כולל|לתשלום|total|incl/i.test(l)){o.vat=Math.abs(v);if(pc)o.pct=+pc[1]}
-    else if(/לתשלום|כולל\s*מע|total\s*(?:due|incl)|grand\s*total|סה["״'`]?\s*כ\s*(?:לתשלום|כולל|סופי)/i.test(l))o.total=Math.abs(v);
-    else if(/הנחה|discount/i.test(l)&&/סה["״'`]?\s*כ|כללית|סל|חשבון|קופה|total|invoice/i.test(l))o.disc=Math.abs(v);}
+  const o={},plain=[],lines=String(full||'').split(/\n+/).map(l=>l.replace(/[‎‏‪-‮]/g,'').trim()).filter(Boolean);let vatAt=-1;
+  for(let i=0;i<lines.length;i++){const l=lines[i];
+    if(!/סה["״'`]?\s*כ|סך\s*הכל|סכום|מע["״'`]?\s*מ|\bvat\b|לתשלום|total|הנחה|discount|נטו|ברוטו/i.test(l))continue;
+    let v=lastAmt(l);
+    if(v==null){const nx=lines[i+1]||'';if(/^[-₪\s\d.,]+(?:ש["״']?ח|nis|ils)?$/i.test(nx)&&/\d/.test(nx))v=lastAmt(nx)} /* amount printed on the next line */
+    if(v==null)continue;v=Math.abs(v);
+    const vatWord=/מע["״'`]?\s*מ|\bvat\b/i.test(l),pm=l.match(PCT_RE),pc=pm?+(pm[1]||pm[2]):null;
+    if(vatWord&&/לפני|ללא|חייב|before|excl|net/i.test(l))o.sub=v;
+    else if(vatWord&&/מתוכו|מזה|כלול|includ/i.test(l)&&!/לתשלום|total/i.test(l)){o.vatIn=v;if(pc)o.pct=pc}
+    else if(vatWord&&!/כולל|לתשלום|total|incl/i.test(l)){o.vat=v;if(pc)o.pct=pc;vatAt=i}
+    else if(/לתשלום|כולל\s*מע|total\s*(?:due|incl)|grand\s*total|ברוטו|סה["״'`]?\s*כ\s*(?:לתשלום|כולל|סופי)/i.test(l))o.total=v;
+    else if(/הנחה|discount/i.test(l)){if(/סה["״'`]?\s*כ|כללית|סל|חשבון|קופה|total|invoice/i.test(l))o.disc=v}
+    else if(/נטו|\bnet\b/i.test(l))o.sub=v;
+    else if(/סה["״'`]?\s*כ|סך\s*הכל|\btotal\b/i.test(l)&&!/כמות|פריטים|יח['׳]?|שורות|items|qty/i.test(l))plain.push([i,v]); /* a plain "סה"כ" */
+  }
+  /* a plain "סה"כ" above the VAT line is the subtotal, one below it (or with no VAT line) is the final total */
+  if(plain.length){const after=plain.filter(x=>vatAt<0||x[0]>vatAt),before=plain.filter(x=>vatAt>=0&&x[0]<vatAt);
+    if(o.total==null&&after.length)o.total=after[after.length-1][1];
+    if(o.sub==null&&before.length)o.sub=before[before.length-1][1]}
+  if(o.total==null&&o.sub!=null&&o.vat!=null)o.total=Math.round((o.sub+o.vat)*100)/100;
   return o}
 /* What each product really cost: its printed price − its own discount − its share of a whole-invoice discount,
    plus VAT at the rate in the invoice summary. Only products (and real charges such as delivery) take part;
@@ -1203,7 +1217,8 @@ function reconcile(res){
     if(t){const take=Math.min(amt,t._c.base+t._c.disc);t._c.disc-=take;d._to=t.name}else{inv+=amt;d._to=''}}
   /* totals area: the model's reading, checked against our own reading of the transcription */
   const sm=readSummary(res.full_text),pick=(a,b)=>a!=null&&a!==''&&!isNaN(+a)&&+a>0?+a:b!=null?b:null;
-  const T=pick(sm.total,n2(res.total_paid)),sub0=pick(sm.sub,n2(res.subtotal_before_vat)),V=pick(sm.vat,n2(res.vat_amount)),Vin=sm.vatIn;
+  const sub0=pick(sm.sub,n2(res.subtotal_before_vat)),V=pick(sm.vat,n2(res.vat_amount)),Vin=sm.vatIn;
+  let T=pick(sm.total,n2(res.total_paid));if(sub0&&V&&(!T||Math.abs(T-sub0)<.02))T=Math.round((sub0+V)*100)/100;
   const id=pick(n2(res.invoice_discount),sm.disc);
   if(id&&!L.some(d=>d.line_kind==='discount'&&!d._to&&Math.abs(Math.abs(n2(d.price_paid))-id)<.01))inv+=id;
   const pre=x=>x._c.base+x._c.disc,preSum=priced.reduce((a,x)=>a+pre(x),0);
@@ -1225,27 +1240,30 @@ function reconcile(res){
   else how=T?'המחירים כוללים מע״מ':'אין סה״כ להשוואה';
   const gross=priced.map(x=>net(x)*f),G=gross.reduce((a,x)=>a+x,0);
   /* exact to the agora against the printed total; a larger gap is shown, never hidden */
-  let target=G;res._sumOk=true;
-  if(T>0&&G>0){if(Math.abs(T-G)<=Math.max(.06,priced.length*.011))target=T;else res._sumOk=false}
+  let target=G;res._sumOk=true;res._adj=0;
+  if(T>0&&G>0){const gap=T-G;if(Math.abs(gap)<=Math.max(.06,priced.length*.011))target=T;
+    else if(Math.abs(gap)<=G*.25){target=T;res._adj=Math.round(gap*100)/100} /* matched to the summary, the gap is listed */
+    else res._sumOk=false}
   const scale=G>0?target/G:1,raw=gross.map(g=>g*scale*100),fl=raw.map(Math.floor);let left=Math.round(target*100)-fl.reduce((a,x)=>a+x,0);
   raw.map((r,i)=>[r-fl[i],i]).sort((a,b)=>b[0]-a[0]).forEach(([,i])=>{if(left>0){fl[i]++;left--}});
-  priced.forEach((x,i)=>{const c=x._c;c.extra=0;c.vat=net(x)*(f-1);c.f=f;c.final=fl[i]/100;c.printed=n2(x.price_paid);x._printed=c.printed;x.price_paid=c.final});
+  priced.forEach((x,i)=>{const c=x._c;c.vat=net(x)*(f-1);c.extra=res._adj?fl[i]/100-net(x)*f:0;c.f=f;c.final=fl[i]/100;c.printed=n2(x.price_paid);x._printed=c.printed;x.price_paid=c.final});
   const skipped=all.filter(x=>x._skip).map(x=>x.name||x.source_line);
-  res._calc={lines:priced.reduce((a,x)=>a+x._c.base,0),lineDisc:priced.reduce((a,x)=>a+x._c.disc,0),invDisc:-inv,extra:0,vat:priced.reduce((a,x)=>a+x._c.vat,0),vatPct:Math.round(rate*1000)/10,f,how,total:fl.reduce((a,x)=>a+x,0)/100,printed:T,skipped,
+  res._calc={lines:priced.reduce((a,x)=>a+x._c.base,0),lineDisc:priced.reduce((a,x)=>a+x._c.disc,0),invDisc:-inv,extra:res._adj,vat:priced.reduce((a,x)=>a+x._c.vat,0),vatPct:Math.round(rate*1000)/10,f,how,total:fl.reduce((a,x)=>a+x,0)/100,printed:T,skipped,
     products:priced.filter(x=>x.line_kind==='product').reduce((a,x)=>a+x._c.final,0),charges:priced.filter(x=>x.line_kind==='charge').reduce((a,x)=>a+x._c.final,0)};
   res._vatAdded=f>1?res._calc.vatPct:0;
   const C=res._calc;alog('סיכום שנקרא: '+JSON.stringify(sm)+' · מהדגם: סה״כ '+res.total_paid+', לפני מע״מ '+res.subtotal_before_vat+', מע״מ '+res.vat_amount);
   alog('שורות שלא נכנסו לחישוב: '+(skipped.join(' | ')||'אין'));
-  alog('חישוב: מוצרים וחיובים '+C.lines.toFixed(2)+' · הנחות בשורות '+C.lineDisc.toFixed(2)+' · הנחה כללית '+C.invDisc.toFixed(2)+' · מע״מ '+(f>1?C.vatPct+'% '+C.vat.toFixed(2):'כלול')+' ('+how+') = '+C.total.toFixed(2)+' מול '+(T??'—')+(res._sumOk?' ✓':' ⚠'));
+  alog('חישוב: מוצרים וחיובים '+C.lines.toFixed(2)+' · הנחות בשורות '+C.lineDisc.toFixed(2)+' · הנחה כללית '+C.invDisc.toFixed(2)+' · מע״מ '+(f>1?C.vatPct+'% '+C.vat.toFixed(2):'כלול')+' ('+how+') = '+C.total.toFixed(2)+' מול '+(T??'—')+(res._sumOk?(res._adj?' ✓ (הותאם לסה״כ, הפרש '+res._adj.toFixed(2)+')':' ✓'):' ⚠'));
   return res}
 const m2=n=>new Intl.NumberFormat('he-IL',{style:'currency',currency:'ILS',minimumFractionDigits:2,maximumFractionDigits:2}).format(Math.abs(n)<.005?0:n);
-function calcLine(c){const p=[`בחשבונית ${m2(c.base)}`];if(c.disc)p.push(`הנחה ${m2(c.disc)}`);if(Math.abs(c.share)>=.005)p.push(`חלק מההנחה הכללית ${m2(c.share)}`);if(Math.abs(c.extra||0)>=.005)p.push(`חלק מהפרש לסה״כ ${m2(c.extra)}`);if(c.f>1)p.push(`מע״מ ${Math.round((c.f-1)*100)}% ${m2(c.vat)}`);
+function calcLine(c){const p=[`בחשבונית ${m2(c.base)}`];if(c.disc)p.push(`הנחה ${m2(c.disc)}`);if(Math.abs(c.share)>=.005)p.push(`חלק מההנחה הכללית ${m2(c.share)}`);if(Math.abs(c.extra||0)>=.005)p.push(`התאמה לסה״כ שבחשבונית ${m2(c.extra)}`);if(c.f>1)p.push(`מע״מ ${Math.round((c.f-1)*100)}% ${m2(c.vat)}`);
   return (c.base===0?'מוצר ללא עלות · ':'')+p.join(' · ')+` = <b>${m2(c.final)}</b>`}
 function calcCard(res){const C=res._calc,row=(l,v,b)=>`<div style="display:flex;justify-content:space-between;gap:8px;${b?'font-weight:800;border-top:1px solid var(--line);padding-top:6px;margin-top:4px':''}"><span>${l}</span><b style="font-weight:${b?800:600};white-space:nowrap">${v}</b></div>`;
-  return `<details class="card" style="padding:10px 14px;margin:12px 0 0" ${res._sumOk===false?'open':''}><summary style="cursor:pointer;font-weight:600">${res._sumOk===false?'⚠':'✓'} חישוב החשבונית: ${m2(C.total)}${C.printed!=null?(res._sumOk===false?' · בחשבונית '+m2(C.printed):' · תואם לסה״כ'):''}</summary><div style="font-size:14px;line-height:1.9;margin-top:6px">
-   ${row('מוצרים וחיובים כפי שהודפסו',m2(C.lines))}${C.lineDisc?row('הנחות על מוצרים',m2(C.lineDisc)):''}${C.invDisc?row('הנחה על כל החשבונית (חולקה יחסית)',m2(C.invDisc)):''}${C.extra?row('הפרש לסה״כ שחולק יחסית',m2(C.extra)):''}
+  return `<details class="card" style="padding:10px 14px;margin:12px 0 0" ${res._sumOk===false?'open':''}><summary style="cursor:pointer;font-weight:600">${res._sumOk===false?'⚠':'✓'} חישוב החשבונית: ${m2(C.total)}${C.printed!=null?(res._sumOk===false?' · בחשבונית '+m2(C.printed):res._adj?' · הותאם לסה״כ':' · תואם לסה״כ'):''}</summary><div style="font-size:14px;line-height:1.9;margin-top:6px">
+   ${row('מוצרים וחיובים כפי שהודפסו',m2(C.lines))}${C.lineDisc?row('הנחות על מוצרים',m2(C.lineDisc)):''}${C.invDisc?row('הנחה על כל החשבונית (חולקה יחסית)',m2(C.invDisc)):''}${C.extra?row('הפרש לסה״כ שבחשבונית (חולק יחסית)',m2(C.extra)):''}
    ${C.f>1?row('מע״מ '+C.vatPct+'%',m2(C.vat)):row('מע״מ','כלול במחירים')}${C.charges?row('מתוך זה: מוצרים',m2(C.products))+row('מתוך זה: משלוח, התקנה וכד׳',m2(C.charges)):''}${row('סה״כ מחושב',m2(C.total),1)}${C.printed!=null?row('סה״כ לתשלום בחשבונית',m2(C.printed)):''}
    ${C.skipped&&C.skipped.length?`<p class="hint" style="margin:6px 0 0">לא נכנסו לחישוב (שורות סיכום, תשלום, קודים): ${esc(C.skipped.join(' · '))}</p>`:''}
+   ${C.extra?`<p class="hint" style="margin:6px 0 0;color:var(--danger)">סכום השורות לא הגיע בדיוק לסה״כ שבסיכום החשבונית, ולכן ההפרש חולק בין המוצרים כדי שהסכומים יתאימו לסה״כ ששולם. כדאי לוודא שלא חסר מוצר.</p>`:''}
    <p class="hint" style="margin:6px 0 0">${esc(C.how)}. הסכום של כל מוצר הוא מה ששולם עליו בפועל: אחרי ההנחות וכולל מע״מ.</p></div></details>`}
 function aiToItems(res,invoiceId){
   const pd=pickDate(res),group='g_'+uid(),date=pd.date;res._dateHow=pd.how;
@@ -1276,7 +1294,7 @@ function openReview(res,img,replaceInv){
      <label class="field"><span>שם המוצר</span><input data-k="name" value="${esc(d.name)}"></label>
      ${d._c?`<p class="hint rv-calc" style="margin:-6px 2px 10px">${calcLine(d._c)}</p>`:''}
      <div class="grid2"><label class="field"><span>קטגוריה</span><select data-k="category">${cats.replace(`value="${d.category}"`,`value="${d.category}" selected`)}</select></label>
-      <label class="field"><span>סכום (₪)</span><input data-k="amount" inputmode="decimal" value="${esc(d.amount)}"></label></div>
+      <label class="field"><span>סכום כולל מע״מ (₪)</span><input data-k="amount" inputmode="decimal" value="${esc(d.amount)}"></label></div>
      <div class="grid2"><label class="field"><span>אחריות (חודשים)</span><input data-k="warrantyMonths" inputmode="numeric" value="${esc(d.warrantyMonths)}"></label>
       <label class="field"><span>עד</span><input class="rv-until" value="${d.warrantyMonths?fmtDate(addMonths(d.purchaseDate,d.warrantyMonths)):'—'}" disabled></label></div>
      ${d.warrantySource==='law_minimum'?`<p class="hint" style="margin:-6px 2px 10px">לא נכתבה אחריות בחשבונית. סומנה שנה לפי חוק הגנת הצרכן.</p>`:''}
@@ -1287,7 +1305,7 @@ function openReview(res,img,replaceInv){
     </div></div>`;
   const count=()=>list.filter(d=>d._include).length;
   openPage(`<div class="page-bar"><button class="icon-btn" data-close aria-label="סגירה">${ico('close',20)}</button><h1>מה נמצא בחשבונית</h1></div>
-   <section class="card rv-head"><div><span>חנות</span><b>${esc([res.store_name,res.store_branch].filter(Boolean).join(' · ')||'—')}</b></div><div><span>תאריך קנייה</span><input type="date" id="rvDate" value="${list[0]?list[0].purchaseDate:today()}" max="${today()}" aria-label="תאריך הקנייה" style="font:inherit;font-weight:700;border:1px solid var(--line);border-radius:8px;padding:2px 4px;background:var(--surface);color:var(--ink);width:100%"></div><div><span>סה״כ</span><b>${money(res.total_paid)}</b></div></section>
+   <section class="card rv-head"><div><span>חנות</span><b>${esc([res.store_name,res.store_branch].filter(Boolean).join(' · ')||'—')}</b></div><div><span>תאריך קנייה</span><input type="date" id="rvDate" value="${list[0]?list[0].purchaseDate:today()}" max="${today()}" aria-label="תאריך הקנייה" style="font:inherit;font-weight:700;border:1px solid var(--line);border-radius:8px;padding:2px 4px;background:var(--surface);color:var(--ink);width:100%"></div><div><span>סה״כ לתשלום</span><b>${money(res._calc&&res._calc.printed!=null?res._calc.printed:res.total_paid)}</b></div></section>
    <p class="note" id="rvDateWarn" style="margin:12px 0 0;border:1.5px solid var(--warn,#c77)" hidden></p>
    ${!res._dateOk&&(res._dateCands||[]).length?`<div class="note" style="margin:12px 0 0"><b>איזה תאריך מופיע בחשבונית?</b> ${res._dateCands.slice(0,4).map(x=>`<button type="button" class="tag" data-dpick="${x}" style="margin:4px 2px;cursor:pointer">${fmtDate(x)}</button>`).join('')}</div>`:''}
    ${res._calc?calcCard(res):''}
@@ -1558,7 +1576,7 @@ async function openDetail(id){
    <div class="tl-labels"><div><span>נקנה</span><b>${fmtDate(it.purchaseDate)}</b></div><div style="text-align:center"><span class="tag ${st.k}">${esc(dl!==null&&dl>=0&&st.k==='ok'?`עוד ${leftLabel(dl).join(' ')}`:st.t)}</span></div><div style="text-align:left"><span>אחריות עד</span><b>${fmtDate(expiryOf(it))}</b></div></div></div>
   </section>
   <section class="card" style="margin-top:12px;overflow:hidden" aria-label="פרטי הרכישה"><div class="kv" style="margin-top:-1px">
-   <div><span>חנות</span><b>${esc(it.store||'—')}</b></div><div><span>סכום הרכישה</span><b>${money(it.amount)}</b></div>
+   <div><span>חנות</span><b>${esc(it.store||'—')}</b></div><div><span>סכום הרכישה (כולל מע״מ)</span><b>${money(it.amount)}</b></div>
    <div><span>נותן האחריות</span><b>${esc(it.providerName||'—')}</b></div><div><span>טלפון</span><b dir="ltr">${esc(it.providerPhone||'—')}</b></div>
    ${it.model||it.serial?`<div><span>דגם</span><b>${esc(it.model||'—')}</b></div><div><span>מספר סידורי</span><b dir="ltr">${esc(it.serial||'—')}</b></div>`:''}
   </div>${it.notes?`<div style="padding:12px 16px;border-top:1px solid var(--line);font-size:14.5px;color:var(--ink-2)">${esc(it.notes)}</div>`:''}</section>
