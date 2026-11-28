@@ -100,6 +100,10 @@ body.booted .m-enter{animation:none}
 .card{background:var(--surface);border:var(--card-bw) solid var(--line);border-radius:var(--r);box-shadow:var(--shadow)}
 .item{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:14px;padding:14px;text-align:right;width:100%;transition:transform .18s,box-shadow .18s}
 .item{cursor:pointer}.item.has-more{grid-template-columns:auto 1fr auto 26px;gap:12px;padding-inline-end:6px}
+.ip-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;max-height:52vh;overflow:auto}
+.ip-cell{position:relative;aspect-ratio:1;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#fff;padding:0;cursor:pointer}
+.ip-cell img{width:100%;height:100%;object-fit:contain;display:block}.ip-cell i{position:absolute;top:4px;inset-inline-start:4px;background:var(--accent);color:#fff;font-style:normal;font-weight:800;font-size:12px;border-radius:999px;width:20px;height:20px;display:grid;place-items:center}
+.ip-cell span{position:absolute;bottom:0;inset-inline:0;font-size:10px;background:rgba(0,0,0,.45);color:#fff;padding:1px 4px;text-align:center}
 .item-more{width:26px;height:44px;border:0;background:none;color:var(--muted);display:grid;place-items:center;border-radius:10px;cursor:pointer;padding:0}
 .item-more:hover,.item-more:focus-visible{background:var(--surface-2);color:var(--ink)}
 .item:hover{transform:translateY(-2px);box-shadow:var(--shadow-lg)}
@@ -381,12 +385,12 @@ body.booted .m-enter{animation:none}
 .update-how{font-size:13px;color:var(--muted);margin:10px 0 14px}
 
 /* product photos, store view, invoice review */
-.thumb{width:56px;height:56px;border-radius:14px;flex:none;overflow:hidden;display:grid;place-items:center;background:var(--surface-2);border:1px solid var(--line)}
+.thumb{width:56px;height:56px;border-radius:14px;}.thumb.has{width:76px;height:76px;background:#fff}.thumb{flex:none;overflow:hidden;display:grid;place-items:center;background:var(--surface-2);border:1px solid var(--line)}
 .thumb img,.pimg img{width:100%;height:100%;object-fit:cover;display:block}
 .thumb.has{background:#fff}
 .group-by{margin:2px 0 10px}
 .group-by button{display:inline-flex;align-items:center;gap:6px;flex:1;justify-content:center}
-.d-photo{margin:-18px -18px 14px;height:190px;background:#fff;display:grid;place-items:center;overflow:hidden;border-bottom:1px solid var(--line)}
+.d-photo{margin:-18px -18px 14px;height:280px;background:#fff;display:grid;place-items:center;overflow:hidden;border-bottom:1px solid var(--line)}
 .d-photo img{max-width:100%;max-height:100%;object-fit:contain}
 .d-photo-note{position:absolute;top:10px;left:10px;font-size:11px;font-weight:600;background:rgba(10,16,13,.55);color:#fff;padding:3px 8px;border-radius:8px}
 .rv-head{display:grid;grid-template-columns:1.4fr 1fr 1fr;overflow:hidden}
@@ -397,7 +401,7 @@ body.booted .m-enter{animation:none}
 .rv-item{padding:12px 14px}
 .rv-top{display:flex;align-items:center;gap:12px;cursor:pointer}
 .rv-chk{width:22px;height:22px;accent-color:var(--accent);flex:none}
-.pimg{width:52px;height:52px;border-radius:12px;background:var(--surface-2);display:grid;place-items:center;overflow:hidden;flex:none;color:var(--muted);border:1px solid var(--line)}
+.pimg{width:52px;height:52px;}.pimg.has{width:68px;height:68px;background:#fff}.pimg{border-radius:12px;background:var(--surface-2);display:grid;place-items:center;overflow:hidden;flex:none;color:var(--muted);border:1px solid var(--line)}
 .pimg.has{background:#fff}
 .rv-name{min-width:0}
 .rv-name b{display:block;font-size:15px;line-height:1.3}
@@ -811,7 +815,7 @@ function renderCats(){
 /* ---------- capture & add ---------- */
 let draft=null, attachTarget=null, photoTarget=null;
 document.getElementById('photoInput').addEventListener('change',async e=>{const f=e.target.files[0];const it=S.items.find(x=>x.id===photoTarget);photoTarget=null;if(!f||!it)return;
-  const data=await compress(await readFile(f),700,.82);const id='p_'+uid();await DB.put('files',{id,data});Images.cache.set(id,data);it.imageId=id;it.imageAuto=false;it.updatedAt=Date.now();await DB.put('items',it);Cloud.pushItem(it,true);swap(()=>openDetail(it.id));toast('התמונה עודכנה')});
+  const data=await compress(await readFile(f),900,.85);const id='p_'+uid();await DB.put('files',{id,data});Images.cache.set(id,data);it.imageId=id;it.imageAuto=false;it.imgVer=IMG_VER;it.updatedAt=Date.now();await DB.put('items',it);Cloud.pushItem(it,true);swap(()=>openDetail(it.id));render();toast('התמונה עודכנה')});
 function startCapture(){
   if(Cloud.viewer()){toast('יש לך הרשאת צפייה בלבד. בקשו ממנהל משק הבית הרשאת הוספה');return}
   openSheet(`<div class="grip"></div><h3>חשבונית חדשה</h3><p class="lead">צלמו את החשבונית כשהיא ישרה ומוארת. הזיהוי עובד בעברית ובאנגלית.</p>
@@ -1227,7 +1231,7 @@ function openReview(res,img){
   const cats=CATS.map(c=>`<option value="${c.id}">${c.name}</option>`).join('');
   const card=(d,i)=>`<div class="card rv-item" data-i="${i}">
     ${d._why?`<p class="hint" style="margin:0 0 8px;color:var(--danger)">⚠ ${esc(d._why)}. לא סומן לשמירה. אם המוצר באמת בחשבונית, מסמנים אותו.</p>`:''}
-    <label class="rv-top"><input type="checkbox" class="rv-chk" ${d._include?'checked':''} aria-label="לשמור את ${esc(d.name)}"><span class="pimg" data-q="${esc(d.imageQuery)}" data-qg="${esc(d.imageQueryGeneric)}" data-cat="${d.category}">${catIco(CAT[d.category]||CAT.other,26)}</span>
+    <label class="rv-top"><input type="checkbox" class="rv-chk" ${d._include?'checked':''} aria-label="לשמור את ${esc(d.name)}"><span class="pimg" data-i="${i}">${catIco(CAT[d.category]||CAT.other,26)}</span>
      <span class="rv-name"><b>${esc(d.name)}</b><span>${d._include?'':d._kind==='discount'?(d._to?'הנחה על '+esc(d._to)+', כבר חושבה · ':'הנחה על כל החשבונית, חולקה בין השורות · '):'לא מוצר (משלוח, התקנה וכד׳) · '}${d._include&&+d.amount===0?'ללא עלות':money(d.amount)}${d.quantity>1?' · '+d.quantity+' יח׳':''}</span></span></label>
     <div class="rv-fields" ${d._include?'':'hidden'}>
      <label class="field"><span>שם המוצר</span><input data-k="name" value="${esc(d.name)}"></label>
@@ -1258,7 +1262,7 @@ function openReview(res,img){
       el.querySelector('.rv-del').onclick=()=>{d._include=false;el.remove();pg.querySelector('#rvCount').textContent=`שמירת ${count()} מוצרים`;toast('הוסר מהרשימה')};
       el.querySelectorAll('[data-k]').forEach(inp=>inp.oninput=inp.onchange=()=>{const k=inp.dataset.k;d[k]=k==='amount'?(d._c=null,(()=>{const c=el.querySelector('.rv-calc');if(c)c.textContent='הסכום תוקן ידנית'})(),(v=>isNaN(v)?'':v)(parseFloat(inp.value.replace(/[^\d.]/g,'')))):k==='warrantyMonths'?parseInt(inp.value)||0:inp.value;if(k==='name')el.querySelector('.rv-name b').textContent=inp.value;if(k==='providerName'){const p=matchProvider(inp.value,d.brand);if(p){d.providerKey=p.key;if(!d.providerPhone){d.providerPhone=p.phone||'';const ph=el.querySelector('[data-k=providerPhone]');if(ph)ph.value=d.providerPhone}d.providerUrl=d.providerUrl||p.url||'';d.providerEmail=d.providerEmail||p.email||''}}});
     });
-    previewImages(pg);
+    previewImages(pg,list);
     const refresh=()=>{const dt=pg.querySelector('#rvDate').value;let exp=0;
       pg.querySelectorAll('.rv-item').forEach(el=>{const d=list[+el.dataset.i];const u=el.querySelector('.rv-until');const e=d.warrantyMonths?addMonths(d.purchaseDate,d.warrantyMonths):'';if(u)u.value=e?fmtDate(e):'—';if(d._include&&e&&e<today())exp++});
       const w=pg.querySelector('#rvDateWarn');const msg=res._dateHow==='user'?'':!res._dateOk&&res._dateHow!=='none'?'לא הצלחתי לוודא את תאריך הקנייה מול החשבונית. בדקו אותו למעלה'+(exp?', כי לפי התאריך הזה האחריות כבר הסתיימה.':'.'):res._dateHow==='none'?'לא הצלחתי לקרוא את תאריך הקנייה, ולכן נרשם היום. כדאי לתקן למעלה.':exp?`לפי התאריך ${fmtDate(dt)} האחריות של ${exp===1?'מוצר אחד':exp+' מוצרים'} כבר הסתיימה. אם התאריך לא נכון, מתקנים אותו למעלה.`:'';
@@ -1280,35 +1284,115 @@ function openReview(res,img){
 
 /* ---------- product photos for illustration (Wikimedia Commons, then Openverse) ---------- */
 const CAT_EN={kitchen:'kitchen appliance',laundry:'vacuum cleaner',climate:'air conditioner',tv:'television',computer:'laptop computer',phone:'smartphone',camera:'camera',care:'hair dryer',tools:'power drill',home:'sofa',kids:'baby stroller',sport:'bicycle',car:'car tire',other:'product'};
+/* Product photos.
+   1. Icecat (official manufacturer catalogue) by brand + model code: the exact product.
+   2. Wikimedia Commons and Openverse, accepted only when the title carries the model code,
+      or the brand together with the product type.
+   Anything weaker is never saved automatically: the product keeps its category icon,
+   and "בחירת תמונה" shows every candidate so the right one can be picked by hand. */
+const IMG_VER=2,IMG_AUTO_MIN=45;
+const codeOf=t=>String(t||'').toLowerCase().replace(/[^a-z0-9]/g,'');
+const wordsOf=t=>String(t||'').toLowerCase().split(/[^a-z0-9]+/).filter(w=>w.length>=4&&!['with','from','black','white','silver','inch','new'].includes(w));
+function imgScore(title,it){
+  const t=String(title||'').toLowerCase(),tc=codeOf(title),m=codeOf(it.model),br=String(it.brand||'').toLowerCase().trim();
+  if(m.length>=5&&tc.includes(m))return 90;
+  if(m.length>=7&&tc.includes(m.slice(0,-2)))return 70;            /* same model, other colour / region suffix */
+  const hasBrand=br.length>=2&&(t.includes(br)||tc.includes(codeOf(br)));
+  const type=wordsOf(it.imageQueryGeneric||(CAT_EN[it.category]||''));
+  const hasType=type.some(w=>t.includes(w)||t.includes(w.replace(/s$/,'')));
+  if(hasBrand&&hasType)return 50;
+  if(hasType)return 15;                                              /* right kind of product, not this one */
+  return 0;
+}
 const Images={
   cache:new Map(),busy:false,q:[],
-  async search(q){
-    if(!q)return null;
-    try{const u=`https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrnamespace=6&gsrlimit=8&gsrsearch=${encodeURIComponent(q+' filetype:bitmap')}&prop=imageinfo&iiprop=url|mime&iiurlwidth=480`;
-      const j=await (await fetch(u)).json();const pages=Object.values((j.query&&j.query.pages)||{}).sort((a,b)=>(a.index||0)-(b.index||0));
-      const hit=pages.map(p=>p.imageinfo&&p.imageinfo[0]).find(i=>i&&/jpe?g|png|webp/.test(i.mime||'')&&i.thumburl);if(hit)return hit.thumburl}catch(e){}
-    try{const j=await (await fetch(`https://api.openverse.org/v1/images/?q=${encodeURIComponent(q)}&page_size=5&mature=false`)).json();const r=(j.results||[]).find(x=>x.thumbnail||x.url);if(r)return r.thumbnail||r.url}catch(e){}
-    return null;
+  async icecat(it){
+    const br=String(it.brand||'').trim(),md=String(it.model||'').trim();if(!br||codeOf(md).length<4)return [];
+    const codes=[...new Set([md,md.replace(/\s+/g,''),md.split(/[\/ ]/)[0]].filter(x=>codeOf(x).length>=4))];
+    for(const code of codes){
+      try{const r=await netFetch(`https://live.icecat.biz/api/?UserName=openicecat-live&Language=en&Brand=${encodeURIComponent(br)}&ProductCode=${encodeURIComponent(code)}&Content=GeneralInfo,Image,Gallery`,{method:'GET',headers:{}},15000);
+        if(!r.ok)continue;const j=await r.json().catch(()=>null);const d=j&&j.data;if(!d)continue;
+        const gi=d.GeneralInfo||{},title=[gi.Title||gi.ProductName,gi.Brand,gi.BrandPartCode].filter(Boolean).join(' ');
+        const pick=o=>o&&(o.Pic500x500||o.HighPic||o.Pic||o.LowPic||o.ThumbPic);
+        let urls=[pick(d.Image),...(d.Gallery||[]).map(pick)].filter(Boolean);
+        if(!urls.length)urls=(JSON.stringify(d).match(/https?:\/\/[^"]+?\.(?:jpe?g|png|webp)/gi)||[]);
+        const pc=codeOf(gi.BrandPartCode||code),mc=codeOf(md),same=pc&&(pc.includes(mc)||mc.includes(pc));
+        if(urls.length)return [...new Set(urls)].slice(0,4).map((u,i)=>({url:u,src:'Icecat',title:title||br+' '+code,score:same?100-i:80-i}));
+      }catch(e){}
+    }
+    return [];
   },
-  async toData(url){const im=new Image();im.crossOrigin='anonymous';await new Promise((res,rej)=>{im.onload=res;im.onerror=rej;im.src=url});
-    const s=Math.min(1,420/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=Math.round(im.width*s);c.height=Math.round(im.height*s);
-    const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(im,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.8)},
-  async find(q,qg,cat){for(const s of [q,qg,CAT_EN[cat]]){const u=await this.search(s);if(u){try{return await this.toData(u)}catch(e){}}}return null},
+  async commons(q,it){
+    if(!q)return [];
+    try{const u=`https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrnamespace=6&gsrlimit=12&gsrsearch=${encodeURIComponent(q+' filetype:bitmap')}&prop=imageinfo&iiprop=url|mime&iiurlwidth=800`;
+      const j=await (await fetch(u)).json();const pages=Object.values((j.query&&j.query.pages)||{}).sort((a,b)=>(a.index||0)-(b.index||0));
+      return pages.map(p=>({p,i:p.imageinfo&&p.imageinfo[0]})).filter(x=>x.i&&/jpe?g|png|webp/.test(x.i.mime||'')&&x.i.thumburl)
+        .map(x=>({url:x.i.thumburl,src:'Wikimedia',title:String(x.p.title||'').replace(/^File:|\.\w+$/g,''),score:imgScore(x.p.title,it)}))}catch(e){return []}
+  },
+  async openverse(q,it){
+    if(!q)return [];
+    try{const j=await (await fetch(`https://api.openverse.org/v1/images/?q=${encodeURIComponent(q)}&page_size=12&mature=false`)).json();
+      return (j.results||[]).filter(x=>x.thumbnail||x.url).map(x=>({url:x.url||x.thumbnail,thumb:x.thumbnail,src:'Openverse',title:x.title||'',score:imgScore([x.title,(x.tags||[]).map(t=>t.name).join(' ')].join(' '),it)-5}))}catch(e){return []}
+  },
+  /* every candidate for this product, best first */
+  async candidates(it,all=false){
+    const exact=[it.brand,it.model].filter(Boolean).join(' ').trim(),q=it.imageQuery||exact||it.name;
+    let c=await this.icecat(it);
+    if(!c.length||all){
+      const [a,b]=await Promise.all([this.commons(q,it),this.openverse(q,it)]);c=c.concat(a,b);
+      if(exact&&exact!==q&&(all||!c.some(x=>x.score>=IMG_AUTO_MIN)))c=c.concat(await this.commons(exact,it));
+      if(all&&it.imageQueryGeneric){const g=await this.commons(it.imageQueryGeneric,it);c=c.concat(g.map(x=>({...x,score:Math.max(x.score,10)})))}
+    }
+    const seen=new Set();return c.filter(x=>x.url&&!seen.has(x.url)&&seen.add(x.url)).sort((a,b)=>b.score-a.score);
+  },
+  /* picture bytes, also from servers that do not allow the page to read them (native HTTP in the app) */
+  async toData(url,max=800){
+    const draw=im=>{const s=Math.min(1,max/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=Math.round(im.width*s);c.height=Math.round(im.height*s);
+      const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(im,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.85)};
+    try{const im=new Image();im.crossOrigin='anonymous';await new Promise((res,rej)=>{im.onload=res;im.onerror=rej;im.src=url});if(im.width<120&&im.height<120)throw new Error('small');return draw(im)}
+    catch(e){
+      const pl=window.Capacitor&&Capacitor.Plugins&&Capacitor.Plugins.CapacitorHttp;if(!(pl&&pl.request))throw e;
+      const r=await pl.request({url,method:'GET',responseType:'blob',connectTimeout:15000,readTimeout:20000});
+      if(!(r.status>=200&&r.status<300)||typeof r.data!=='string')throw new Error('img '+r.status);
+      const ct=((r.headers||{})['Content-Type']||(r.headers||{})['content-type']||'image/jpeg').split(';')[0];
+      const im=await loadImg(/^data:/.test(r.data)?r.data:'data:'+ct+';base64,'+r.data);if(im.width<120&&im.height<120)throw new Error('small');return draw(im)}
+  },
+  /* the best picture that passes the rules, or null */
+  async find(it){
+    for(const c of (await this.candidates(it)).filter(x=>x.score>=IMG_AUTO_MIN).slice(0,4)){try{return {data:await this.toData(c.url),c}}catch(e){}}
+    return null},
   queue(ids){for(const id of ids)if(!this.q.includes(id))this.q.push(id);this.run()},
   async run(){
-    if(this.busy||!navigator.onLine)return;this.busy=true;
-    try{while(this.q.length){const it=S.items.find(x=>x.id===this.q.shift());if(!it||it.imageId||it.deleted)continue;
-      const data=await this.find(it.imageQuery||[it.brand,it.model,it.name].filter(Boolean).join(' '),it.imageQueryGeneric,it.category);
-      it.imageTried=true;
-      if(data){const id='p_'+uid();await DB.put('files',{id,data});it.imageId=id;it.imageAuto=true;this.cache.set(id,data)}
-      it.updatedAt=Date.now();await DB.put('items',it);Cloud.pushItem(it,!!it.imageId);hydrate();}}
-    finally{this.busy=false}
+    if(this.busy||!navigator.onLine)return;this.busy=true;let changed=false;
+    try{while(this.q.length){const qid=this.q.shift(),it=S.items.find(x=>x.id===qid);if(!it||it.deleted||(it.imageId&&!it.imageAuto)||it.imgVer>=IMG_VER)continue;
+      const hit=await this.find(it);it.imageTried=true;it.imgVer=IMG_VER;
+      if(hit){const id='p_'+uid();await DB.put('files',{id,data:hit.data});const old=it.imageId;it.imageId=id;it.imageAuto=true;it.imageSrc=hit.c.src;it.imageScore=hit.c.score;this.cache.set(id,hit.data);if(old)DB.del('files',old).catch(()=>{})}
+      else if(it.imageAuto&&it.imageId){const old=it.imageId;it.imageId='';it.imageAuto=false;DB.del('files',old).catch(()=>{})} /* a picture from the old search that the rules do not confirm */
+      it.updatedAt=Date.now();await DB.put('items',it);Cloud.pushItem(it,!!it.imageId);changed=true}}
+    finally{this.busy=false;if(changed&&!pageStack.length)render();else hydrate()}
   },
-  backfill(){this.queue(live().filter(i=>!i.imageId&&!i.imageTried).map(i=>i.id))},
+  backfill(){this.queue(live().filter(i=>!(i.imageId&&!i.imageAuto)&&!(i.imgVer>=IMG_VER)).map(i=>i.id))},
   async get(id){if(this.cache.has(id))return this.cache.get(id);const f=await DB.get('files',id);if(f){this.cache.set(id,f.data);return f.data}return null},
 };
+/* pick the right picture by hand: every candidate from the web, plus camera / gallery */
+async function openImagePicker(it){
+  openSheet(`<div class="grip"></div><h3>בחירת תמונה ל${esc(it.name)}</h3><p class="hint" id="ipSt">מחפש תמונות של ${esc([it.brand,it.model].filter(Boolean).join(' ')||it.name)}…</p><div class="ip-grid" id="ipGrid"></div>
+   <button class="btn btn-ghost btn-block btn-sm" id="ipOwn" style="margin-top:12px">${ico('camera',18)} צילום או תמונה מהגלריה</button>
+   ${it.imageId?`<button class="btn btn-ghost btn-block btn-sm" id="ipNone" style="margin-top:8px">בלי תמונה (סמל הקטגוריה)</button>`:''}`,async sh=>{
+    sh.querySelector('#ipOwn').onclick=()=>{closeSheet();photoTarget=it.id;pick('photoInput')};
+    const nn=sh.querySelector('#ipNone');if(nn)nn.onclick=async()=>{const old=it.imageId;it.imageId='';it.imageAuto=false;it.imgVer=IMG_VER;it.updatedAt=Date.now();await DB.put('items',it);Cloud.pushItem(it);if(old)DB.del('files',old).catch(()=>{});closeSheet();swap(()=>openDetail(it.id));render()};
+    const c=await Images.candidates(it,true),g=sh.querySelector('#ipGrid'),st=sh.querySelector('#ipSt');if(!g)return;
+    if(!c.length){st.textContent='לא נמצאו תמונות ברשת. אפשר לצלם את המוצר או לבחור תמונה מהגלריה.';return}
+    st.textContent='בוחרים את התמונה שמראה את המוצר שלך. המסומנות ב-✓ תואמות לדגם.';
+    g.innerHTML=c.slice(0,18).map((x,i)=>`<button type="button" class="ip-cell" data-ip="${i}" aria-label="${esc(x.title)}"><img src="${esc(x.thumb||x.url)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.closest('.ip-cell').remove()">${x.score>=IMG_AUTO_MIN?'<i>✓</i>':''}<span>${esc(x.src)}</span></button>`).join('');
+    g.querySelectorAll('[data-ip]').forEach(b=>b.onclick=async()=>{const x=c[+b.dataset.ip];st.textContent='שומר…';
+      try{const data=await Images.toData(x.url);const id='p_'+uid();await DB.put('files',{id,data});Images.cache.set(id,data);const old=it.imageId;
+        Object.assign(it,{imageId:id,imageAuto:false,imageSrc:x.src,imgVer:IMG_VER,updatedAt:Date.now()});await DB.put('items',it);Cloud.pushItem(it,true);if(old)DB.del('files',old).catch(()=>{});
+        closeSheet();swap(()=>openDetail(it.id));render();toast('התמונה נשמרה')}
+      catch(e){st.textContent='לא הצלחתי להוריד את התמונה הזו. נסו תמונה אחרת.'}})});
+}
 async function hydrate(root=document){for(const el of root.querySelectorAll('[data-img]')){const d=await Images.get(el.dataset.img);if(d&&!el.querySelector('img')){el.innerHTML=`<img src="${d}" alt="" loading="lazy">`;el.classList.add('has')}}}
-async function previewImages(root){for(const el of root.querySelectorAll('.pimg[data-q]')){const d=await Images.find(el.dataset.q,el.dataset.qg,el.dataset.cat);if(d){el.innerHTML=`<img src="${d}" alt="">`;el.classList.add('has')}}}
+async function previewImages(root,list){for(const el of root.querySelectorAll('.pimg[data-i]')){const d=list[+el.dataset.i];if(!d)continue;const h=await Images.find(d).catch(()=>null);if(h&&el.isConnected){el.innerHTML=`<img src="${h.data}" alt="">`;el.classList.add('has')}}}
 addEventListener('online',()=>Images.backfill());
 
 function applyParsed(d,p){
@@ -1426,7 +1510,7 @@ async function openDetail(id){
   const pct=pctLeft(it);
   const ro=!!it.readOnly||Cloud.viewer();
   openPage(`<div class="page-bar"><button class="icon-btn" data-close aria-label="חזרה">${ico('back',20)}</button><h1 class="sr">${esc(it.name)}</h1><span style="flex:1"></span>${ro?'':`<button class="icon-btn" id="dEdit" aria-label="עריכה">${ico('edit',20)}</button>`}<button class="icon-btn" id="dShare" aria-label="שיתוף המוצר">${ico('share',20)}</button></div>
-  <section class="card d-hero m-enter">${it.imageId?`<div class="d-photo" data-img="${it.imageId}"></div>${it.imageAuto?'<span class="d-photo-note">תמונה להמחשה</span>':''}`:''}<div class="d-top">${catBadge(c,56)}<div style="min-width:0;flex:1"><h2 class="d-title" style="${(it.name||'').length>26?'font-size:20px':(it.name||'').length>16?'font-size:23px':''}">${esc(it.name)}</h2><div class="d-cat">${c.name}${it.brand?' · '+esc(it.brand):''}</div></div>${ringSvg(it,64)}</div>
+  <section class="card d-hero m-enter">${it.imageId?`<div class="d-photo" data-img="${it.imageId}"></div>${it.imageAuto?`<span class="d-photo-note">${it.imageSrc==='Icecat'?'תמונת היצרן':'תמונה להמחשה'}</span>`:''}`:''}<div class="d-top">${catBadge(c,56)}<div style="min-width:0;flex:1"><h2 class="d-title" style="${(it.name||'').length>26?'font-size:20px':(it.name||'').length>16?'font-size:23px':''}">${esc(it.name)}</h2><div class="d-cat">${c.name}${it.brand?' · '+esc(it.brand):''}</div></div>${ringSvg(it,64)}</div>
    <div class="d-facts"><div><span>תקופת אחריות</span><b>${it.warrantyMonths?durLabel(it.warrantyMonths):'לא צוינה'}</b></div><div><span>נותן האחריות</span><b>${esc(it.providerName||'לא צוין')}</b></div>${it.providerPhone||(prov&&prov.phone)?`<div><span>טלפון שירות</span><b dir="ltr">${esc(it.providerPhone||prov.phone)}</b></div>`:''}</div>
    <div class="timeline"><div class="tl-bar" aria-hidden="true"><i style="width:${(1-pct)*100}%;background:${st.k==='exp'?'var(--danger)':st.k==='soon'?'var(--warn)':'var(--accent)'}"></i></div>
    <div class="tl-labels"><div><span>נקנה</span><b>${fmtDate(it.purchaseDate)}</b></div><div style="text-align:center"><span class="tag ${st.k}">${esc(dl!==null&&dl>=0&&st.k==='ok'?`עוד ${leftLabel(dl).join(' ')}`:st.t)}</span></div><div style="text-align:left"><span>אחריות עד</span><b>${fmtDate(expiryOf(it))}</b></div></div></div>
@@ -1437,7 +1521,7 @@ async function openDetail(id){
    ${it.model||it.serial?`<div><span>דגם</span><b>${esc(it.model||'—')}</b></div><div><span>מספר סידורי</span><b dir="ltr">${esc(it.serial||'—')}</b></div>`:''}
   </div>${it.notes?`<div style="padding:12px 16px;border-top:1px solid var(--line);font-size:14.5px;color:var(--ink-2)">${esc(it.notes)}</div>`:''}</section>
 
-  ${ro?'':`<button class="btn btn-ghost btn-block btn-sm" id="dPhoto" style="margin-top:10px">${ico('image',18)} ${it.imageId?'החלפת תמונת המוצר':'הוספת תמונת מוצר'}</button>`}
+  ${ro?'':`<button class="btn btn-ghost btn-block btn-sm" id="dPhoto" style="margin-top:10px">${ico('image',18)} ${it.imageId?'החלפת תמונת המוצר':'בחירת תמונת מוצר'}</button>`}
   <div class="sec-head"><h2>חשבונית הרכישה</h2>${card?'<span class="meta">+ תעודת אחריות</span>':''}</div>
   ${inv?`<button class="invoice-thumb" id="dInv" aria-label="הצגת החשבונית"><img src="${inv.data}" alt="חשבונית ${esc(it.name)}"><span class="lbl">${ico('image',16)} הצגה</span></button>
   <div class="btn-row" style="margin-top:10px"><button class="btn btn-wa btn-sm" id="invWa">${ico('wa',20)} לוואטסאפ</button><button class="btn btn-ghost btn-sm" id="invMail">${ico('mail',20)} במייל</button></div>
@@ -1460,7 +1544,7 @@ async function openDetail(id){
     const q=s=>pg.querySelector(s);
     if(q('#dEdit'))q('#dEdit').onclick=()=>swap(()=>openEditor({...it,auto:{}},false));
     hydrate(pg);
-    if(q('#dPhoto'))q('#dPhoto').onclick=()=>{photoTarget=it.id;pick('photoInput')};
+    if(q('#dPhoto'))q('#dPhoto').onclick=()=>openImagePicker(it);
     q('#dShare').onclick=()=>shareItem(it,inv);
     if(q('#dInv'))q('#dInv').onclick=()=>openViewer(it,inv.data,'חשבונית');
     if(q('#dCard'))q('#dCard').onclick=()=>openViewer(it,card.data,'תעודת אחריות');
