@@ -837,12 +837,12 @@ function openScan(img){
    <div class="cap-preview"><img src="${img}" alt="החשבונית שצולמה"><div class="scan-line"></div></div>
    <div class="progress" role="progressbar" aria-label="התקדמות הזיהוי" aria-valuemin="0" aria-valuemax="100"><i id="pbar"></i></div>
    <div class="ocr-status" id="pstat">מכין את התמונה…</div>
-   <p class="hint" style="text-align:center;margin-top:6px">${aiReady()?'זיהוי חכם: '+(aiProv()==='gemini'?'Gemini':'Claude'):'זיהוי בסיסי בלבד: לא הוגדר מפתח Gemini בהגדרות, ולכן המוצרים לא ימוינו אוטומטית'}</p>
+   <p class="hint" style="text-align:center;margin-top:6px">${aiReady()?'זיהוי חכם: '+provName(aiProv()):'זיהוי בסיסי בלבד: לא הוגדר מפתח לזיהוי חכם בהגדרות, ולכן המוצרים לא ימוינו אוטומטית'}</p>
    <button class="btn btn-ghost btn-block" id="skipOcr" style="margin-top:16px">דלג ומלא ידנית</button>`,async pg=>{
     let cancelled=false;
     pg.querySelector('#skipOcr').onclick=()=>{cancelled=true;swap(()=>openEditor(draft,true))};
     if(aiReady()){
-      const msgs=[(aiProv()==='gemini'?'Gemini':'Claude')+' קורא את החשבונית…','מזהה את המוצרים…','בודק אחריות ונותני אחריות…','מסדר לפי קטגוריות…'];let mi=0,pv=.08;const t0=Date.now();window._aiMsg='';
+      const msgs=[provName(aiProv())+' קורא את החשבונית…','מזהה את המוצרים…','בודק אחריות ונותני אחריות…','מסדר לפי קטגוריות…'];let mi=0,pv=.08;const t0=Date.now();window._aiMsg='';
       const tick=setInterval(()=>{pv=Math.min(.95,pv+.012);const b=document.getElementById('pbar');if(b)b.style.width=Math.round(pv*100)+'%';if(pv>.2*(mi+1)&&mi<msgs.length-1)mi++;const st=document.getElementById('pstat');if(st)st.textContent=(window._aiMsg||msgs[mi])+' · '+Math.round((Date.now()-t0)/1000)+' שנ׳'},700);
       const ocrP=runOCR(img,()=>{}).catch(e=>{alog('OCR מקומי נכשל: '+(e.message||e));return ''});
       try{const res=await aiExtract(img);window._aiMsg='מאמת מול הצילום…';const ocr=await Promise.race([ocrP,new Promise(r=>setTimeout(()=>r(''),25000))]);clearInterval(tick);if(cancelled)return;verifyAI(res,ocr);swap(()=>openReview(res,img));return}
@@ -898,13 +898,25 @@ For each item line of the invoice return one entry in items:
 Also return the store name as printed (its trade name, not the legal entity, for example "KSP" rather than "קיי אס פי מחשבים בע"מ"), the branch, the store phone, the invoice number and the total paid.
 The purchase date is the date the document was issued (labels such as "תאריך", "תאריך הפקה", "תאריך מסמך", "תאריך חשבונית", "Date"), not a due date, delivery date, card expiry, print time or a date inside a warranty note. Copy it into purchase_date_printed exactly as printed. Israeli documents write dates day first: 03/11/26 is 3 November 2026, and a two-digit year means 20YY. Then give the same date as purchase_date in YYYY-MM-DD. Read each digit carefully; if the year is unclear, prefer the year closest to today.
 Do not invent anything that is not on the document, apart from the rules above for warranty_months, category and the image phrases.`;
-function aiProv(){const g=!!(S.settings.geminiKey||'').trim(),c=!!(S.settings.claudeKey||'').trim();if(S.settings.aiProvider==='claude'&&c)return'claude';if(S.settings.aiProvider==='gemini'&&g)return'gemini';return g?'gemini':c?'claude':''}
+/* free OpenAI-compatible providers; keys stay on this device */
+const OAP={
+  mistral:{name:'Mistral',url:'https://api.mistral.ai/v1/',site:'https://console.mistral.ai/api-keys',ph:'',imgStr:true,fixed:['mistral-medium-latest','mistral-large-latest','mistral-small-latest'],
+    note:'מקבלים בחינם ב-console.mistral.ai: נרשמים, בוחרים במסלול Experiment (חינמי, צריך אימות בטלפון, בלי כרטיס אשראי) ← API Keys ← Create new key. במסלול החינמי Mistral רשאית להשתמש בתוכן הבקשות לאימון הדגמים שלה.'},
+  zai:{name:'Z.AI · GLM',url:'https://api.z.ai/api/paas/v4/',site:'https://z.ai/manage-apikey/apikey-list',ph:'',fixed:['glm-4.6v-flash'],noList:true,
+    note:'מקבלים בחינם ב-z.ai: נרשמים ← API Keys ← Create. הדגם GLM-4.6V-Flash חינמי לגמרי, אבל החברה לא מתחייבת שיישאר חינמי.'},
+  openrouter:{name:'OpenRouter',url:'https://openrouter.ai/api/v1/',site:'https://openrouter.ai/settings/keys',ph:'sk-or-…',fixed:['google/gemma-4-31b-it:free'],
+    note:'מקבלים בחינם ב-openrouter.ai: נרשמים ← Keys ← Create Key. הדגמים החינמיים מוגבלים ל-50 בקשות ביום (כולל ניסיונות שנכשלו).'}};
+const PROV_ORDER=['gemini','mistral','zai','openrouter','claude'];
+function provKey(p){return String(p==='gemini'?S.settings.geminiKey||'':p==='claude'?S.settings.claudeKey||'':(S.settings.oaKeys||{})[p]||'').trim()}
+function provName(p){return p==='gemini'?'Gemini':p==='claude'?'Claude':OAP[p]?OAP[p].name:''}
+function provsWithKey(){return PROV_ORDER.filter(p=>provKey(p))}
+function aiProv(){const a=S.settings.aiProvider;if(a&&provKey(a))return a;return provsWithKey()[0]||''}
 function aiReady(){return !!aiProv()}
 /* ---------- Gemini (free tier), same transport as Giulietta: native HTTP first, then fetch ---------- */
 const GEM_URL='https://generativelanguage.googleapis.com/v1beta/';
 function withTO(p,ms,msg){return Promise.race([p,new Promise((_,rej)=>setTimeout(()=>rej(new Error(msg)),ms))])}
 async function webFetch(url,opts,ms){const ctl=new AbortController(),tm=setTimeout(()=>ctl.abort(),ms);
-  try{return await withTO(fetch(url,{...opts,signal:ctl.signal}),ms+1000,'Gemini לא ענה בזמן')}catch(e){if(e.name==='AbortError')throw new Error('Gemini לא ענה בזמן');throw e}finally{clearTimeout(tm)}}
+  try{return await withTO(fetch(url,{...opts,signal:ctl.signal}),ms+1000,'השרת לא ענה בזמן')}catch(e){if(e.name==='AbortError')throw new Error('השרת לא ענה בזמן');throw e}finally{clearTimeout(tm)}}
 async function netFetch(url,opts,ms=60000){
   try{return await webFetch(url,opts,ms)}
   catch(e){
@@ -912,7 +924,7 @@ async function netFetch(url,opts,ms=60000){
     if(/בזמן/.test(e.message)||!(pl&&pl.request&&Capacitor.isNativePlatform&&Capacitor.isNativePlatform()))throw e;
     alog('חיבור רגיל נכשל ('+String(e.message).slice(0,60)+'), מנסה חיבור ישיר');
     let data;try{data=opts.body?JSON.parse(opts.body):undefined}catch(_){data=opts.body}
-    const r=await withTO(pl.request({url,method:opts.method||'GET',headers:opts.headers||{},data,connectTimeout:15000,readTimeout:ms}),ms+3000,'Gemini לא ענה בזמן');
+    const r=await withTO(pl.request({url,method:opts.method||'GET',headers:opts.headers||{},data,connectTimeout:15000,readTimeout:ms}),ms+3000,'השרת לא ענה בזמן');
     return {ok:r.status>=200&&r.status<300,status:r.status,json:async()=>typeof r.data==='string'?JSON.parse(r.data):r.data,text:async()=>typeof r.data==='string'?r.data:JSON.stringify(r.data)};
   }
 }
@@ -989,9 +1001,76 @@ async function geminiExtract(dataUrl){
   if(busy.length)throw new Error('השרתים של Gemini עמוסים כרגע. נסו שוב בעוד כמה דקות');
   throw last||new Error('אין תשובה מ-Gemini');
 }
+/* ---------- free OpenAI-compatible providers (Mistral, Z.AI, OpenRouter) ---------- */
+async function oaModels(pid){
+  const P=OAP[pid],key=provKey(pid);if(P.noList)return P.fixed.slice();
+  const r=await netFetch(P.url+'models',{method:'GET',headers:{'Authorization':'Bearer '+key}},20000);
+  if(r.status===401||r.status===403){const e=new Error('מפתח '+P.name+' לא תקין');e.status=r.status;throw e}
+  if(!r.ok){alog(P.name+' רשימת דגמים: '+r.status);return P.fixed.slice()}
+  const d=((await r.json()).data)||[];let ids=[];
+  if(pid==='mistral'){
+    const rank=id=>/medium/.test(id)?0:/large/.test(id)?1:/pixtral-large/.test(id)?2:/small/.test(id)?3:9;
+    ids=d.filter(m=>m.capabilities&&m.capabilities.vision&&m.capabilities.completion_chat!==false&&!m.deprecation&&!/ocr|embed|moderat|voxtral|codestral|devstral|ministral/.test(m.id)&&rank(m.id)<9)
+      .map(m=>m.id).sort((a,b)=>rank(a)-rank(b)||(/latest/.test(b)-/latest/.test(a)));
+    const seen=new Set();ids=ids.filter(id=>{const k=rank(id);if(seen.has(k))return false;seen.add(k);return true});
+  }else{
+    const pref=id=>/gemma-4|gemma-3-27/.test(id)?0:/qwen.*vl|qwen3\.?\d*-vl/.test(id)?1:/nemotron.*vl|llama-4|mistral-small|kimi.*vl|glm.*v/.test(id)?2:5;
+    ids=d.filter(m=>/:free$/.test(m.id)&&((m.architecture||{}).input_modalities||[]).includes('image')).map(m=>m.id).sort((a,b)=>pref(a)-pref(b));
+  }
+  return (ids.length?ids:P.fixed).slice(0,4);
+}
+function looseJSON(t){t=String(t||'').replace(/^\s*```(?:json)?\s*|\s*```\s*$/g,'');try{return JSON.parse(t)}catch(_){const a=t.indexOf('{'),b=t.lastIndexOf('}');if(a>=0&&b>a)return JSON.parse(t.slice(a,b+1));throw new Error('no json')}}
+function fixShape(o){o=o&&typeof o==='object'?o:{};if(!Array.isArray(o.items))o.items=[];
+  o.items=o.items.filter(x=>x&&typeof x==='object').map(x=>({...x,is_product:x.is_product!==false,quantity:+x.quantity||1,warranty_months:Math.max(0,parseInt(x.warranty_months)||0),category:CAT[x.category]?x.category:'other',name:String(x.name||'').trim(),price_paid:x.price_paid==null||x.price_paid===''?null:+String(x.price_paid).replace(/[^\d.\-]/g,'')||null}));
+  if(o.total_paid!=null&&typeof o.total_paid!=='number')o.total_paid=+String(o.total_paid).replace(/[^\d.\-]/g,'')||null;
+  o.full_text=String(o.full_text||'');return o}
+async function oaiExtract(pid,dataUrl){
+  const P=OAP[pid],key=provKey(pid),t0=Date.now(),left=()=>GEM_TOTAL-(Date.now()-t0);
+  const say=m=>{window._aiMsg=m;alog(m)};alog('--- קריאה חדשה ('+P.name+'), גודל תמונה '+Math.round(dataUrl.length/1024)+'KB');
+  say('מכין את התמונה…');const img=await compress(dataUrl,2048,.9);
+  const mm=S.settings.oaModels||(S.settings.oaModels={});
+  if(!mm[pid]||!mm[pid].length){say('בודק אילו דגמים של '+P.name+' זמינים…');try{mm[pid]=await withTO(oaModels(pid),25000,'השרת לא ענה בזמן')}catch(e){if(e.status)throw e;alog('רשימת דגמים נכשלה: '+e.message);mm[pid]=P.fixed.slice()}DB.setMeta('settings',S.settings)}
+  const good=(S.settings.oaGood||{})[pid];let order=mm[pid].slice();if(good&&order.includes(good))order=[good,...order.filter(m=>m!==good)];
+  const schemaTxt='Return one JSON object, and nothing else, that matches this JSON Schema exactly (all keys present, null where unknown):\n'+JSON.stringify(INVOICE_SCHEMA);
+  const body=(m,fmt,imgMode)=>{const iu=imgMode==='raw'?img.split(',')[1]:img;
+    const b={model:m,temperature:0,max_tokens:pid==='openrouter'?12000:16000,
+      messages:[{role:'system',content:AI_SYSTEM+(fmt==='json_schema'?'':'\n\n'+schemaTxt)},{role:'user',content:[{type:'image_url',image_url:P.imgStr&&!imgMode?iu:{url:iu}},{type:'text',text:'Read this invoice. Return JSON only.'}]}]};
+    if(fmt==='json_schema')b.response_format={type:'json_schema',json_schema:{name:'invoice',schema:INVOICE_SCHEMA,strict:true}};
+    else if(fmt==='json_object')b.response_format={type:'json_object'};
+    return JSON.stringify(b)};
+  let last=null,quota=0;
+  for(const m of order){
+    let fmt=(S.settings.oaFmt||{})[pid+'/'+m]||(pid==='zai'?'json_object':'json_schema'),imgMode='';
+    for(let at=0;at<4;at++){
+      if(left()<8000){last=last||new Error(P.name+' לא ענה בזמן');break}
+      say(P.name+' ('+m+') קורא את החשבונית…');
+      let r;try{r=await netFetch(P.url+'chat/completions',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+key},body:body(m,fmt,imgMode)},Math.min(80000,left()))}
+      catch(e){alog('נכשל: '+e.message);throw new Error(/בזמן/.test(e.message)?P.name+' לא ענה בזמן':'אין חיבור ל-'+P.name+'. בדקו את האינטרנט')}
+      alog('תשובה '+r.status+' אחרי '+Math.round((Date.now()-t0)/1000)+' שנ׳ ('+fmt+')');
+      if(r.ok){const j=await r.json().catch(()=>({})),c=(j.choices||[])[0]||{};const fin=c.finish_reason;alog('finish_reason='+fin);
+        let t=c.message&&c.message.content;if(Array.isArray(t))t=t.filter(x=>x&&(x.type==='text'||!x.type)).map(x=>x.text||'').join('');
+        if(!t){last=new Error(fin==='length'?'החשבונית ארוכה מדי לקריאה אחת':P.name+' לא החזיר תשובה');break}
+        try{const o=fixShape(looseJSON(t));alog('נמצאו '+o.items.length+' שורות, חנות: '+o.store_name+', תאריך: '+o.purchase_date_printed+', טקסט: '+o.full_text.length+' תווים');
+          o._model=P.name+' · '+m;(S.settings.oaGood||(S.settings.oaGood={}))[pid]=m;(S.settings.oaFmt||(S.settings.oaFmt={}))[pid+'/'+m]=fmt;DB.setMeta('settings',S.settings);return o}
+        catch(_){alog('JSON שבור: '+String(t).slice(0,120));last=new Error(fin==='length'?'החשבונית ארוכה מדי לקריאה אחת':P.name+' החזיר תשובה לא תקינה');break}}
+      const tx=(await r.text().catch(()=>'')).replace(/\s+/g,' ');alog('שגיאה: '+tx.slice(0,180));
+      if(r.status===401||r.status===403&&/key|auth|unauthor|invalid/i.test(tx))throw new Error('מפתח '+P.name+' לא תקין. בדקו אותו בהגדרות');
+      if(r.status===402){last=new Error('אין יתרה ב-'+P.name);break}
+      if(r.status===429){quota++;last=new Error(P.name+': נגמרה המכסה החינמית לעכשיו');if(at===0&&left()>20000&&!/day|daily|quota/i.test(tx)){say(P.name+' עמוס, מחכה רגע…');await new Promise(z=>setTimeout(z,4000));continue}break}
+      if((r.status===400||r.status===422)&&/response_format|json_schema|schema|structured|strict|json mode/i.test(tx)&&fmt!=='none'){fmt=fmt==='json_schema'?'json_object':'none';alog('עובר לפורמט '+fmt);continue}
+      if((r.status===400||r.status===422)&&/image|base64|url/i.test(tx)&&!imgMode){imgMode=P.imgStr?'obj':'raw';alog('מנסה צורת תמונה אחרת: '+imgMode);continue}
+      if(r.status===404||r.status===400&&/model/i.test(tx)){alog('הדגם לא זמין');mm[pid]=null;last=new Error('הדגם '+m+' לא זמין');break}
+      if(r.status>=500&&at===0&&left()>20000){say(P.name+' עמוס, מנסה שוב…');await new Promise(z=>setTimeout(z,2500));continue}
+      last=new Error('שגיאה מ-'+P.name+' ('+r.status+')');break;
+    }
+  }
+  DB.setMeta('settings',S.settings);
+  if(quota&&last&&/מכסה/.test(last.message))throw new Error(P.name+': נגמרה המכסה החינמית לעכשיו. נסו שוב מאוחר יותר או בחרו ספק אחר בהגדרות');
+  throw last||new Error('אין תשובה מ-'+P.name);
+}
 async function aiClient(){if(!window.ANT)await loadScript('vendor/anthropic.js');return new ANT.Anthropic({apiKey:S.settings.claudeKey.trim(),dangerouslyAllowBrowser:true,maxRetries:2,timeout:180000})}
 async function aiExtract(dataUrl){
-  if(aiProv()==='gemini')return geminiExtract(dataUrl);
+  const pv=aiProv();if(pv==='gemini')return geminiExtract(dataUrl);if(OAP[pv]){const o=await oaiExtract(pv,dataUrl);o._prov=pv;return o}
   const client=await aiClient(),A=ANT.Anthropic;
   const img=await compress(dataUrl,1568,.88);
   let r;
@@ -1103,7 +1182,7 @@ function openReview(res,img){
    <p class="note" id="rvDateWarn" style="margin:12px 0 0;border:1.5px solid var(--warn,#c77)" hidden></p>
    ${!res._dateOk&&(res._dateCands||[]).length?`<div class="note" style="margin:12px 0 0"><b>איזה תאריך מופיע בחשבונית?</b> ${res._dateCands.slice(0,4).map(x=>`<button type="button" class="tag" data-dpick="${x}" style="margin:4px 2px;cursor:pointer">${fmtDate(x)}</button>`).join('')}</div>`:''}
    ${res._sumOk===false?`<p class="note" style="margin:12px 0 0;border:1.5px solid var(--warn,#c77)">סכום השורות לא תואם לסה״כ בחשבונית. כדאי לבדוק שכל המוצרים והמחירים נכונים.</p>`:''}
-   <p class="note" style="margin:12px 0">${ico('sparkle',16)} ${aiProv()==='gemini'?'Gemini':'Claude'} קרא את החשבונית${res._datePick?' (התאריך אומת מול הצילום)':res.purchase_date_printed?` (תאריך שהודפס: <b dir="ltr">${esc(res.purchase_date_printed)}</b>)`:''}. סמנו את המוצרים לשמירה ותקנו מה שצריך.</p>
+   <p class="note" style="margin:12px 0">${ico('sparkle',16)} ${esc(provName(res._prov||aiProv()))} קרא את החשבונית${res._datePick?' (התאריך אומת מול הצילום)':res.purchase_date_printed?` (תאריך שהודפס: <b dir="ltr">${esc(res.purchase_date_printed)}</b>)`:''}. סמנו את המוצרים לשמירה ותקנו מה שצריך.</p>
    ${res.full_text?`<details class="card" style="padding:10px 14px;margin-bottom:12px"><summary style="cursor:pointer;font-weight:600">הטקסט שנקרא מהחשבונית${res._model?' · '+esc(res._model):''}</summary><pre style="white-space:pre-wrap;font:13px/1.6 inherit;margin:8px 0 0">${esc(res.full_text)}</pre></details>`:''}
    <div class="list" id="rvList">${list.map(card).join('')||'<div class="card empty"><p style="margin:0">לא נמצאו שורות בחשבונית.</p></div>'}</div>
    <button class="btn btn-primary btn-block" id="rvSave" style="margin-top:14px">${ico('check',22,2.2)} <span id="rvCount">שמירת ${count()} מוצרים</span></button>`,pg=>{
@@ -1767,14 +1846,20 @@ function renderSettings(){
    <div class="skins" role="group" aria-label="עיצוב האפליקציה">${SKINS.map(skinCard).join('')}</div>
    <div class="sec-head"><h2>בהיר או כהה</h2></div>
    ${(SKINS.find(k=>k.id===(S.settings.skin||'forest'))||{}).fixed?`<p class="note">העיצוב הזה כהה תמיד.</p>`:`<div class="seg" role="group" aria-label="בהיר או כהה">${[['auto','לפי המכשיר'],['light','בהיר'],['dark','כהה']].map(([k,l])=>`<button data-t="${k}" aria-pressed="${S.settings.theme===k}">${l}</button>`).join('')}</div>`}
-   <div class="sec-head"><h2>זיהוי חכם של חשבוניות</h2><span class="meta">${aiProv()==='gemini'?'פעיל · Gemini':aiProv()==='claude'?'פעיל · Claude':'כבוי'}</span></div>
+   <div class="sec-head"><h2>זיהוי חכם של חשבוניות</h2><span class="meta">${aiReady()?'פעיל · '+provName(aiProv()):'כבוי'}</span></div>
    <section class="card form-card">
-    ${S.settings.geminiKey&&S.settings.claudeKey?`<div class="seg" role="group" aria-label="מי קורא את החשבוניות" style="margin-bottom:12px">${[['gemini','Gemini (חינם)'],['claude','Claude']].map(([k,l])=>`<button data-aip="${k}" aria-pressed="${aiProv()===k}">${l}</button>`).join('')}</div>`:''}
+    ${provsWithKey().length>1?`<div class="field" style="margin:0 0 6px"><span>מי קורא את החשבוניות</span></div><div class="seg" role="group" aria-label="מי קורא את החשבוניות" style="margin-bottom:12px;flex-wrap:wrap">${provsWithKey().map(k=>`<button data-aip="${k}" aria-pressed="${aiProv()===k}">${provName(k)}</button>`).join('')}</div>`:''}
     <label class="field"><span>מפתח Gemini · חינמי</span><input id="gemKey" type="password" autocomplete="off" dir="ltr" style="text-align:right" placeholder="AIza…" value="${esc(S.settings.geminiKey||'')}"></label>
     <p class="hint" style="margin:-4px 2px 10px">מקבלים בחינם ב-<a href="#" onclick="openExt('https://aistudio.google.com/apikey');return false">aistudio.google.com/apikey</a>: נכנסים עם חשבון גוגל ← Create API key ← מעתיקים ומדביקים כאן. בלי כרטיס אשראי. במסלול החינמי יש מכסה יומית, וגוגל רשאית להשתמש בתוכן הבקשות לשיפור המוצרים שלה.</p>
     <button class="btn btn-ghost btn-block btn-sm" id="gemTest" style="margin-bottom:8px">${ico('sparkle',18)} בדיקת מפתח Gemini</button>
     <button class="btn btn-ghost btn-block btn-sm" id="aiFull" style="margin-bottom:8px">${ico('sparkle',18)} בדיקה מלאה: קריאת חשבונית לדוגמה</button>
     <button class="btn btn-ghost btn-block btn-sm" id="aiLog" style="margin-bottom:14px">יומן הזיהוי האחרון (להעתקה)</button>
+    <details class="oa-more" ${Object.keys(OAP).some(provKey)?'open':''} style="margin:0 0 14px"><summary style="cursor:pointer;font-weight:600;padding:6px 2px">ספקים חינמיים נוספים (Mistral, Z.AI, OpenRouter)</summary>
+     <p class="hint" style="margin:6px 2px 10px">מספיק מפתח אחד. אם יש כמה, בוחרים למעלה מי קורא את החשבוניות.</p>
+     ${Object.entries(OAP).map(([k,P])=>`<label class="field"><span>מפתח ${P.name} · חינמי</span><input data-oakey="${k}" type="password" autocomplete="off" dir="ltr" style="text-align:right" placeholder="${P.ph}" value="${esc((S.settings.oaKeys||{})[k]||'')}"></label>
+     <p class="hint" style="margin:-4px 2px 8px">${P.note} <a href="#" onclick="openExt('${P.site}');return false">לקבלת מפתח</a></p>
+     <button class="btn btn-ghost btn-block btn-sm" data-oatest="${k}" style="margin-bottom:14px">${ico('sparkle',18)} בדיקת מפתח ${P.name}</button>`).join('')}
+    </details>
     <label class="field"><span>מפתח Claude · בתשלום, לא חובה</span><input id="aiKey" type="password" autocomplete="off" dir="ltr" style="text-align:right" placeholder="sk-ant-…" value="${esc(S.settings.claudeKey||'')}"></label>
     <p class="hint" style="margin:-4px 2px 12px">מ-console.anthropic.com, דורש יתרה בחשבון. המפתחות נשמרים רק בטלפון הזה, והחשבונית נשלחת רק כשמצלמים.</p>
     <button class="btn btn-ghost btn-block btn-sm" id="aiTest" style="margin-bottom:12px">${ico('sparkle',18)} בדיקת מפתח Claude</button></section>
@@ -1815,7 +1900,7 @@ function renderSettings(){
     try{const ms=await gemModels();if(!ms.length){toast('המפתח תקין, אבל לא נמצא דגם מתאים');return}S.settings.gemModels=ms;S.settings.gemSkip={};S.settings.aiProvider='gemini';await DB.setMeta('settings',S.settings);toast('המפתח תקין. Gemini ('+ms[0]+') מוכן לקרוא חשבוניות');const y=scrollY;renderSettings();scrollTo(0,y)}
     catch(e){toast(e.status?e.message:'אין חיבור ל-Gemini. בדקו את האינטרנט')}};
   document.getElementById('aiFull').onclick=async()=>{
-    if(!aiReady()){toast('צריך קודם להדביק מפתח Gemini');return}
+    if(!aiReady()){toast('צריך קודם להדביק מפתח לזיהוי חכם');return}
     openSheet(`<h3>בודק קריאת חשבונית…</h3><p class="hint" id="aiFullSt">שולח חשבונית לדוגמה. זה לוקח עד דקה.</p>`);
     const iv=setInterval(()=>{const e=document.getElementById('aiFullSt');if(e&&window._aiMsg)e.textContent=window._aiMsg},500);
     const t0=Date.now();let html;
@@ -1825,9 +1910,19 @@ function renderSettings(){
         <div style="font-size:14px;line-height:1.8">${its.map(x=>`<div>${x.is_product?'📦':'➖'} <b>${esc(x.name)}</b> · ${esc((CAT[x.category]||{}).name||x.category)} · ${x.warranty_months} חוד׳ · ${esc(x.provider_name||'—')} · ₪${x.price_paid??'—'}</div>`).join('')}</div>`}
     catch(e){html=`<h3>❌ הזיהוי החכם לא עובד</h3><p>${esc(e.message||e)}</p><p class="hint">לחצו "יומן הזיהוי האחרון", העתיקו ושלחו לי.</p>`}
     clearInterval(iv);openSheet(html+`<button class="btn btn-ghost btn-block" style="margin-top:14px" onclick="closeSheet()">סגירה</button>`)};
-  document.getElementById('aiLog').onclick=()=>{const t='באחריות '+APP_BUILD+' · '+aiProv()+' · '+(S.settings.gemModels||[]).join(',')+'\n'+(AILOG.join('\n')||'עוד אין רישומים. מצלמים חשבונית או מריצים בדיקה מלאה.');
+  document.getElementById('aiLog').onclick=()=>{const t='באחריות '+APP_BUILD+' · '+aiProv()+' · '+(OAP[aiProv()]?((S.settings.oaModels||{})[aiProv()]||[]).join(','):(S.settings.gemModels||[]).join(','))+'\n'+(AILOG.join('\n')||'עוד אין רישומים. מצלמים חשבונית או מריצים בדיקה מלאה.');
     openSheet(`<h3>יומן הזיהוי</h3><textarea readonly dir="rtl" style="width:100%;height:220px;font-size:12px">${esc(t)}</textarea><button class="btn btn-primary btn-block" id="logCopy" style="margin-top:10px">העתקה</button>`);
     document.getElementById('logCopy').onclick=async()=>{try{await navigator.clipboard.writeText(t);toast('הועתק')}catch(_){const ta=document.querySelector('.overlay textarea');ta&&ta.select();document.execCommand('copy');toast('הועתק')}}};
+  app.querySelectorAll('[data-oakey]').forEach(inp=>inp.onchange=async()=>{const k=inp.dataset.oakey,v=inp.value.trim();S.settings.oaKeys=S.settings.oaKeys||{};S.settings.oaKeys[k]=v;
+    if(S.settings.oaModels)S.settings.oaModels[k]=null;if(S.settings.oaGood)S.settings.oaGood[k]='';if(v&&!S.settings.geminiKey)S.settings.aiProvider=k;if(!v&&S.settings.aiProvider===k)S.settings.aiProvider='';
+    await DB.setMeta('settings',S.settings);toast(v?'מפתח '+OAP[k].name+' נשמר':'מפתח '+OAP[k].name+' נמחק');const y=scrollY;renderSettings();scrollTo(0,y)});
+  app.querySelectorAll('[data-oatest]').forEach(b=>b.onclick=async()=>{const k=b.dataset.oatest,inp=app.querySelector(`[data-oakey="${k}"]`);S.settings.oaKeys=S.settings.oaKeys||{};S.settings.oaKeys[k]=inp.value.trim();
+    if(!S.settings.oaKeys[k]){toast('צריך להדביק מפתח '+OAP[k].name);return}toast('בודק…');
+    try{let ms;if(OAP[k].noList){const r=await netFetch(OAP[k].url+'chat/completions',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+provKey(k)},body:JSON.stringify({model:OAP[k].fixed[0],max_tokens:5,messages:[{role:'user',content:'hi'}]})},25000);
+        if(r.status===401||r.status===403){toast('מפתח '+OAP[k].name+' לא תקין');return}if(!r.ok){const tx=await r.text().catch(()=>'');alog(OAP[k].name+' בדיקה: '+r.status+' '+tx.slice(0,160));toast('שגיאה מ-'+OAP[k].name+' ('+r.status+')');return}ms=OAP[k].fixed.slice()}
+      else ms=await oaModels(k);
+      (S.settings.oaModels||(S.settings.oaModels={}))[k]=ms;S.settings.aiProvider=k;await DB.setMeta('settings',S.settings);toast('המפתח תקין. '+OAP[k].name+' ('+ms[0]+') מוכן לקרוא חשבוניות');const y=scrollY;renderSettings();scrollTo(0,y)}
+    catch(e){toast(e.status?e.message:'אין חיבור ל-'+OAP[k].name+'. בדקו את האינטרנט')}});
   app.querySelectorAll('[data-aip]').forEach(b=>b.onclick=async()=>{S.settings.aiProvider=b.dataset.aip;await DB.setMeta('settings',S.settings);const y=scrollY;renderSettings();scrollTo(0,y)});
   const ak=document.getElementById('aiKey');ak.onchange=async()=>{S.settings.claudeKey=ak.value.trim();if(S.settings.claudeKey&&!S.settings.geminiKey)S.settings.aiProvider='claude';await DB.setMeta('settings',S.settings);toast(S.settings.claudeKey?'המפתח נשמר':'הזיהוי החכם כבוי');const y=scrollY;renderSettings();scrollTo(0,y)};
   document.getElementById('aiTest').onclick=async()=>{S.settings.claudeKey=ak.value.trim();await DB.setMeta('settings',S.settings);if(!S.settings.claudeKey){toast('צריך להדביק מפתח Claude');return}toast('בודק…');
