@@ -556,18 +556,39 @@ async function ocrPrep(dataUrl){const im=await loadImg(dataUrl);const s=Math.min
 /* ---------- OCR ---------- */
 function loadScript(src){return new Promise((res,rej)=>{const s=document.createElement('script');s.src=src;s.onload=res;s.onerror=()=>rej(new Error('script'));document.head.appendChild(s)})}
 let ocrWorker=null;
+/* OCR assets are fetched here, on the page, and handed to the engine ready-made: the worker gets its script and the
+   core as blob URLs and the language data through its own cache, so it never requests a file itself. Android WebView
+   does not always route requests made inside a worker to the app's local files, which left the scan waiting forever. */
+const OCR_BASE='vendor/ocr/';
+function idbKV(mode,key,val){return new Promise((res,rej)=>{const r=indexedDB.open('keyval-store');r.onupgradeneeded=()=>r.result.createObjectStore('keyval');
+  r.onsuccess=()=>{const db=r.result;const tx=db.transaction('keyval',mode);const st=tx.objectStore('keyval');const q=mode==='readonly'?st.get(key):st.put(val,key);
+    tx.oncomplete=()=>{db.close();res(q.result)};tx.onerror=()=>{db.close();rej(tx.error)}};r.onerror=()=>rej(r.error)})}
+function simdOK(){try{return WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0,1,5,1,96,0,1,123,3,2,1,0,10,10,1,8,0,65,0,253,15,253,98,11]))}catch(e){return false}}
+async function getBuf(url){const r=await fetch(url);if(!r.ok)throw new Error(url+' '+r.status);return new Uint8Array(await r.arrayBuffer())}
+async function blobUrl(url,type){const r=await fetch(url);if(!r.ok)throw new Error(url+' '+r.status);return URL.createObjectURL(new Blob([await r.blob()],{type}))}
+async function ocrLocalOptions(onProgress){
+  const langs=['heb','eng'];
+  for(let i=0;i<langs.length;i++){const key=`./${langs[i]}.traineddata`;
+    if(!(await idbKV('readonly',key))){onProgress(.04+.04*i,'מכין את מנוע הזיהוי בעברית (פעם ראשונה בלבד)…');await idbKV('readwrite',key,await getBuf(`${OCR_BASE}lang/${langs[i]}.traineddata.gz`))}}
+  onProgress(.1,'טוען את מנוע הזיהוי…');
+  const core=simdOK()?'tesseract-core-simd-lstm.wasm.js':'tesseract-core-lstm.wasm.js';
+  const [workerPath,corePath]=await Promise.all([blobUrl(OCR_BASE+'worker.min.js','text/javascript'),blobUrl(OCR_BASE+'core/'+core,'text/javascript')]);
+  return {workerPath,corePath:corePath+'#core.js',workerBlobURL:false,langPath:'https://localhost/never-fetched',cacheMethod:'readOnly'};
+}
+function withTimeout(p,ms,msg){let t;return Promise.race([p,new Promise((_,rej)=>{t=setTimeout(()=>rej(new Error(msg)),ms)})]).finally(()=>clearTimeout(t))}
 async function runOCR(dataUrl,onProgress){
-  // The app ships the engine and the Hebrew/English data in vendor/ocr (works offline); the web version falls back to the CDN.
   let local=true;
-  if(!window.Tesseract){ try{ await loadScript('vendor/ocr/tesseract.min.js') }catch(e){ local=false; await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js') } }
+  if(!window.Tesseract){ try{ await loadScript(OCR_BASE+'tesseract.min.js') }catch(e){ local=false; await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js') } }
   if(!ocrWorker){
-    onProgress(.04,'טוען את מנוע הזיהוי בעברית…');
-    const base=new URL('vendor/ocr/',location.href).href;
-    const paths=local?{workerPath:base+'worker.min.js',corePath:base+'core',langPath:base+'lang',workerBlobURL:false}:{};
-    ocrWorker = await Tesseract.createWorker(['heb','eng'],1,{...paths,logger:m=>{if(m.status==='recognizing text')onProgress(.15+.85*m.progress,'קורא את החשבונית…');else if(/load/.test(m.status))onProgress(.05+.1*(m.progress||0),'טוען את מנוע הזיהוי בעברית…')}});
+    onProgress(.03,'טוען את מנוע הזיהוי בעברית…');
+    const opts=local?await ocrLocalOptions(onProgress):{};
+    let workerErr=null;
+    const w=Tesseract.createWorker(['heb','eng'],1,{...opts,errorHandler:e=>{workerErr=e},logger:m=>{if(m.status==='recognizing text')onProgress(.2+.8*m.progress,'קורא את החשבונית…');else onProgress(.12+.08*(m.progress||0),'מפעיל את מנוע הזיהוי…')}});
+    try{ ocrWorker=await withTimeout(w,60000,'engine-timeout') }
+    catch(e){ throw new Error(workerErr?String(workerErr):e.message) }
   }
   const canvas = await ocrPrep(dataUrl);
-  const {data} = await ocrWorker.recognize(canvas);
+  const {data} = await withTimeout(ocrWorker.recognize(canvas),120000,'recognize-timeout');
   return data.text||'';
 }
 
@@ -783,8 +804,9 @@ function openScan(img){
       swap(()=>openEditor(draft,true));
     }catch(err){
       if(cancelled)return;
+      console.error('OCR',err);try{ocrWorker&&ocrWorker.terminate()}catch(_){}ocrWorker=null;
       swap(()=>openEditor(draft,true));
-      toast('הזיהוי האוטומטי דורש חיבור לאינטרנט בפעם הראשונה. אפשר למלא ידנית');
+      toast(/timeout/.test(err&&err.message)?'הזיהוי האוטומטי לא הגיב. אפשר למלא ידנית, והחשבונית נשמרת':'הזיהוי האוטומטי לא הצליח הפעם ('+String(err&&err.message||err).slice(0,60)+'). אפשר למלא ידנית');
     }
   });
 }
@@ -1112,6 +1134,22 @@ const Cloud = {
     this.stop();await this.listen(v.hid);
     return v;
   },
+  // join with just the invite code and a name: an account is made for this device in the background
+  async quickJoin(code,name){
+    const F=this.F;this.busy='מצטרף…';refresh();
+    try{
+      S.settings.userName=name;await DB.setMeta('settings',S.settings);
+      if(!this.user){
+        const em=`m${uid()}${uid()}@bachrayut.invalid`.toLowerCase(),pw=uid()+uid()+'Aa1!';
+        await DB.setMeta('quickAccount',{em,pw});
+        const c=await F.createUserWithEmailAndPassword(this.auth,em,pw);await F.updateProfile(c.user,{displayName:name});
+        for(let i=0;i<100&&(!this.user||this.user.uid!==c.user.uid||this.state==='loading');i++)await new Promise(r=>setTimeout(r,100));
+      }
+      return await this.join(code);
+    }finally{this.busy='';refresh()}
+  },
+  async resumeQuick(){const q=await DB.meta('quickAccount',null);if(!q)return false;try{await this.F.signInWithEmailAndPassword(this.auth,q.em,q.pw);return true}catch(e){return false}},
+  isQuick(){return !!(this.user&&/@bachrayut\.invalid$/.test(this.user.email||''))},
   async setRole(muid,role){await this.F.updateDoc(this.d('households',this.hid),{[`members.${muid}.role`]:role})},
   async removeMember(muid){const F=this.F;await F.updateDoc(this.d('households',this.hid),{memberIds:F.arrayRemove(muid),[`members.${muid}`]:F.deleteField()})},
   async rename(name){await this.F.updateDoc(this.d('households',this.hid),{name})},
@@ -1131,11 +1169,24 @@ function refreshSync(){const el=document.getElementById('syncState');if(el)el.in
 function syncLabel(){return Cloud.pending?'<i></i> מסנכרן…':'<i></i> מסונכרן'}
 
 function renderShare(){
+  if(Cloud.state==='signedout'&&renderShare._q===undefined){DB.meta('quickAccount',null).then(q=>{renderShare._q=!!q;if(q&&S.view==='share')renderShare()});}
+  const hasQuick=!!renderShare._q;
   if(Cloud.state==='off'||Cloud.state==='error') return renderShareLocal();
   const head=t=>topbar('ניהול משותף עם המשפחה')+`<main id="main">${t}</main>`;
   if(Cloud.state==='loading'){app.innerHTML=head(`<div class="card empty"><p style="margin:0">מתחבר…</p></div>`);bindTop();return}
+  if(Cloud.busy){app.innerHTML=head(`<div class="card empty"><p style="margin:0">${esc(Cloud.busy)}</p></div>`);bindTop();return}
   if(Cloud.state==='signedout'){
-    app.innerHTML=head(`<section class="summary m-enter" aria-labelledby="shH"><div class="summary-label">משק בית משותף</div><h2 id="shH" class="summary-value" style="font-size:30px">כל המשפחה, אותה רשימה</h2><p style="margin:6px 0 0;opacity:.9;font-size:14.5px">מתחברים פעם אחת, וכל מוצר וחשבונית שמישהו מוסיף מופיעים אצל כולם מיד.</p></section>
+    app.innerHTML=head(`<section class="card form-card m-enter" aria-labelledby="jH"><h4 id="jH" style="font-size:16px;color:var(--ink)">${ico('users',20)} קיבלת הזמנה?</h4>
+      <form id="qjF" novalidate>
+       <label class="field"><span>קוד ההזמנה</span><input name="code" dir="ltr" style="text-align:center;letter-spacing:.2em;font-weight:700;text-transform:uppercase" maxlength="12" placeholder="XXXXXXXX" autocomplete="off" autocapitalize="characters"></label>
+       <label class="field"><span>השם שלך</span><input name="name" autocomplete="name" value="${esc(S.settings.userName)}" placeholder="יופיע לשאר המשפחה"></label>
+       <p class="hint" id="qjErr" role="alert" style="color:var(--danger);font-size:13.5px;margin:-4px 2px 10px"></p>
+       <button class="btn btn-primary btn-block" type="submit" style="margin-bottom:12px">הצטרפות</button>
+      </form>
+      ${hasQuick?`<button class="btn btn-ghost btn-block btn-sm" id="qjBack" style="margin-bottom:12px">חזרה למשק הבית שלי</button>`:''}
+     </section>
+     <div style="display:flex;align-items:center;gap:10px;margin:18px 2px;color:var(--muted);font-size:13px"><span style="flex:1;height:1px;background:var(--line)"></span>או פותחים משק בית חדש<span style="flex:1;height:1px;background:var(--line)"></span></div>
+     <section class="summary" aria-labelledby="shH"><div class="summary-label">משק בית משותף</div><h2 id="shH" class="summary-value" style="font-size:30px">כל המשפחה, אותה רשימה</h2><p style="margin:6px 0 0;opacity:.9;font-size:14.5px">מתחברים פעם אחת, וכל מוצר וחשבונית שמישהו מוסיף מופיעים אצל כולם מיד.</p></section>
      <form class="card form-card" id="authF" style="margin-top:14px" novalidate><h4 id="authT">חשבון חדש</h4>
       <label class="field" id="nameF"><span>השם שלך</span><input name="name" autocomplete="name" value="${esc(S.settings.userName)}"></label>
       <label class="field"><span>מייל</span><input name="email" type="email" autocomplete="email" dir="ltr" style="text-align:right" required></label>
@@ -1145,6 +1196,12 @@ function renderShare(){
       <div class="btn-row" style="margin:10px 0 10px"><button type="button" class="btn btn-ghost btn-sm" id="authSw">כבר יש לי חשבון</button><button type="button" class="btn btn-ghost btn-sm" id="authRs">שכחתי סיסמה</button></div>
      </form>`);
     bindTop();
+    const qf=document.getElementById('qjF'),qe=document.getElementById('qjErr');
+    qf.onsubmit=async e=>{e.preventDefault();qe.textContent='';const code=qf.code.value.trim(),name=qf.name.value.trim();
+      if(code.replace(/[^A-Za-z0-9]/g,'').length<6){qe.textContent='צריך את הקוד מההודעה בוואטסאפ';qf.code.focus();return}
+      if(!name){qe.textContent='צריך שם, כדי שכולם ידעו מי הוסיף מה';qf.name.focus();return}
+      try{const v=await Cloud.quickJoin(code,name);toast(`ברוך הבא ל"${v.householdName}"`)}catch(x){toast(fbError(x))}};
+    const qb=document.getElementById('qjBack');if(qb)qb.onclick=async()=>{if(!(await Cloud.resumeQuick()))toast('לא ניתן לחזור. בקשו קוד חדש')};
     let mode='up';const f=document.getElementById('authF'),err=document.getElementById('authErr');
     const setMode=m=>{mode=m;document.getElementById('authT').textContent=m==='up'?'חשבון חדש':'התחברות';document.getElementById('nameF').hidden=m!=='up';document.getElementById('authGo').textContent=m==='up'?'הרשמה':'התחברות';document.getElementById('authSw').textContent=m==='up'?'כבר יש לי חשבון':'פתיחת חשבון חדש';f.pass.autocomplete=m==='up'?'new-password':'current-password';err.textContent=''};
     document.getElementById('authSw').onclick=()=>setMode(mode==='up'?'in':'up');
@@ -1154,7 +1211,8 @@ function renderShare(){
     return;
   }
   if(Cloud.state==='nohousehold'){
-    app.innerHTML=head(`<section class="card form-card m-enter"><h4>מחובר/ת בתור ${esc(Cloud.user.email)}</h4>
+    app.innerHTML=head(`<section class="card form-card m-enter"><h4>${Cloud.isQuick()?'המכשיר מחובר':'מחובר/ת בתור '+esc(Cloud.user.email)}</h4>
+      <label class="field"><span>השם שלך</span><input id="jName" value="${esc(S.settings.userName||Cloud.user.displayName||'')}"></label>
       <label class="field"><span>יש לך קוד הזמנה?</span><input id="jCode" dir="ltr" style="text-align:center;letter-spacing:.2em;font-weight:700;text-transform:uppercase" maxlength="12" placeholder="XXXXXXXX" autocomplete="off"></label>
       <button class="btn btn-primary btn-block" id="jGo">${ico('users',20)} הצטרפות למשק הבית</button>
       <div style="display:flex;align-items:center;gap:10px;margin:16px 2px;color:var(--muted);font-size:13px"><span style="flex:1;height:1px;background:var(--line)"></span>או<span style="flex:1;height:1px;background:var(--line)"></span></div>
@@ -1162,7 +1220,7 @@ function renderShare(){
       <button class="btn btn-ghost btn-block" id="hGo" style="margin-bottom:12px">${ico('plus',20)} יצירת משק בית</button></section>
       <button class="btn btn-ghost btn-block btn-sm" id="out" style="margin-top:12px">התנתקות</button>`);
     bindTop();
-    document.getElementById('jGo').onclick=async()=>{const c=document.getElementById('jCode').value.trim();if(!c){document.getElementById('jCode').focus();return}try{const v=await Cloud.join(c);toast(`הצטרפת ל"${v.householdName}"`)}catch(e){toast(fbError(e))}};
+    document.getElementById('jGo').onclick=async()=>{const c=document.getElementById('jCode').value.trim(),n=document.getElementById('jName').value.trim();if(!c){document.getElementById('jCode').focus();return}if(n){S.settings.userName=n;await DB.setMeta('settings',S.settings)}try{const v=await Cloud.join(c);toast(`הצטרפת ל"${v.householdName}"`)}catch(e){toast(fbError(e))}};
     document.getElementById('hGo').onclick=async()=>{try{await Cloud.createHousehold(document.getElementById('hName').value.trim());toast('משק הבית נוצר והמוצרים עלו לענן')}catch(e){toast(fbError(e))}};
     document.getElementById('out').onclick=()=>Cloud.signOut();
     return;
@@ -1172,7 +1230,7 @@ function renderShare(){
   const hh=Cloud.hh||{members:{},memberIds:[]};const owner=Cloud.role==='owner';
   const roleName=r=>r==='owner'?'מנהל/ת':r==='editor'?'מוסיף/ה':'צפייה';
   const rows=(hh.memberIds||[]).map((id,i)=>{const m=hh.members[id]||{name:'?'};const me=id===Cloud.user.uid;
-    return `<div class="member"><span class="av" style="background:${colors[i%colors.length]}">${esc((m.name||'?').trim()[0])}</span><div style="min-width:0"><b>${esc(m.name)}${me?' (את/ה)':''}</b><span>${esc(m.email||'')}</span></div>${owner&&!me?`<button class="role" data-mem="${id}" aria-label="ניהול ${esc(m.name)}">${roleName(m.role)} ▾</button>`:`<span class="role">${roleName(m.role)}</span>`}</div>`}).join('');
+    return `<div class="member"><span class="av" style="background:${colors[i%colors.length]}">${esc((m.name||'?').trim()[0])}</span><div style="min-width:0"><b>${esc(m.name)}${me?' (את/ה)':''}</b><span>${/\.invalid$/.test(m.email||'')?'הצטרף/ה עם קוד':esc(m.email||'')}</span></div>${owner&&!me?`<button class="role" data-mem="${id}" aria-label="ניהול ${esc(m.name)}">${roleName(m.role)} ▾</button>`:`<span class="role">${roleName(m.role)}</span>`}</div>`}).join('');
   app.innerHTML=head(`<section class="summary m-enter" aria-labelledby="shH" style="padding-bottom:18px"><div class="summary-label" style="display:flex;justify-content:space-between"><span>משק בית</span><span class="sync-pill" id="syncState" style="color:inherit">${syncLabel()}</span></div><h2 id="shH" class="summary-value" style="font-size:32px">${esc(hh.name)}</h2><p style="margin:6px 0 14px;opacity:.9;font-size:14.5px">${hh.memberIds.length===1?'חבר אחד':hh.memberIds.length+' חברים'} · ${live().length===1?'מוצר אחד':live().length+' מוצרים'}. כל שינוי מגיע לכולם תוך שניות.</p>
      ${Cloud.canEdit()?`<button class="btn btn-block" id="inv" style="background:var(--hero-btn-bg);color:var(--hero-btn-ink)">${ico('wa',22)} הזמנה בוואטסאפ</button>`:`<p class="stat" style="margin:0">הוזמנת לצפייה בלבד</p>`}</section>
    <div class="sec-head"><h2>חברי משק הבית</h2><span class="meta">${hh.memberIds.length}</span></div>
@@ -1180,19 +1238,19 @@ function renderShare(){
    <div class="sec-head"><h2>החשבון</h2></div>
    <section class="card" style="overflow:hidden">
     ${owner?`<button class="row-link" id="ren"><span class="ri">${ico('edit',20)}</span><div><b>שינוי שם משק הבית</b><span>${esc(hh.name)}</span></div></button>`:`<button class="row-link" id="lv"><span class="ri">${ico('close',20)}</span><div><b>יציאה ממשק הבית</b><span>המוצרים נשארים במכשיר</span></div></button>`}
-    <button class="row-link" id="out"><span class="ri">${ico('upload',20)}</span><div><b>התנתקות</b><span>${esc(Cloud.user.email)}</span></div></button>
+    <button class="row-link" id="out"><span class="ri">${ico('upload',20)}</span><div><b>התנתקות</b><span>${Cloud.isQuick()?'החשבון של המכשיר הזה':esc(Cloud.user.email)}</span></div></button>
    </section>`);
   bindTop();
   const q=s=>document.getElementById(s);
   if(q('inv'))q('inv').onclick=()=>inviteSheet();
   if(q('ren'))q('ren').onclick=()=>promptSheet('שם משק הבית',hh.name,async v=>{await Cloud.rename(v);toast('נשמר')});
   if(q('lv'))q('lv').onclick=()=>confirmSheet('לצאת ממשק הבית?','לא תראו יותר את המוצרים שאחרים מוסיפים. מה שכבר במכשיר נשאר.','יציאה',()=>Cloud.leave().catch(e=>toast(fbError(e))));
-  q('out').onclick=()=>confirmSheet('להתנתק?','המוצרים נשארים במכשיר. אחרי התחברות מחדש הסנכרון ממשיך.','התנתקות',()=>Cloud.signOut());
+  q('out').onclick=()=>confirmSheet('להתנתק?',Cloud.isQuick()?'המוצרים נשארים במכשיר. אפשר לחזור למשק הבית מהלשונית הזו בלחיצה אחת.':'המוצרים נשארים במכשיר. אחרי התחברות מחדש הסנכרון ממשיך.','התנתקות',()=>Cloud.signOut());
   app.querySelectorAll('[data-mem]').forEach(b=>b.onclick=()=>memberSheet(b.dataset.mem));
 }
 function memberSheet(muid){
   const m=Cloud.hh.members[muid];
-  openSheet(`<div class="grip"></div><h3>${esc(m.name)}</h3><p class="lead">${esc(m.email||'')}</p>
+  openSheet(`<div class="grip"></div><h3>${esc(m.name)}</h3><p class="lead">${/\.invalid$/.test(m.email||'')?'הצטרף/ה עם קוד הזמנה':esc(m.email||'')}</p>
    <div class="seg" role="group" aria-label="הרשאה"><button data-r="editor" aria-pressed="${m.role==='editor'}">צפייה והוספה</button><button data-r="viewer" aria-pressed="${m.role==='viewer'}">צפייה בלבד</button></div>
    <button class="btn btn-danger btn-block" id="rm">${ico('trash',18)} הסרה ממשק הבית</button>`,sh=>{
     sh.querySelectorAll('[data-r]').forEach(b=>b.onclick=async()=>{try{await Cloud.setRole(muid,b.dataset.r);closeSheet();toast('ההרשאה עודכנה')}catch(e){toast(fbError(e))}});
@@ -1216,7 +1274,7 @@ function inviteSheet(){
         try{
           const code=await Cloud.invite(role);closeSheet();
           const name=S.settings.userName||Cloud.me().name;
-          const text=`${name} מזמין/ה אותך לנהל יחד את האחריות של "${Cloud.hh.name}" באפליקציית באחריות.\n\n1. מתקינים: ${APP_LINK}\n2. נכנסים לשיתוף, פותחים חשבון ומקלידים את הקוד:\n\n${code}\n\n${role==='viewer'?'ההזמנה לצפייה בלבד.':'אפשר לראות ולהוסיף מוצרים.'} הקוד בתוקף 7 ימים.`;
+          const text=`${name} מזמין/ה אותך לנהל יחד את האחריות של "${Cloud.hh.name}" באפליקציית באחריות.\n\n1. מתקינים: ${APP_LINK}\n2. פותחים את האפליקציה, נכנסים ל"שיתוף", מקלידים את הקוד ואת השם שלך:\n\n${code}\n\n${role==='viewer'?'ההזמנה לצפייה בלבד.':'אפשר לראות ולהוסיף מוצרים.'} הקוד בתוקף 7 ימים.`;
           openExt(waLink(text));
         }catch(e){toast(fbError(e))}
         return;
