@@ -881,10 +881,10 @@ const INVOICE_SCHEMA={type:'object',additionalProperties:false,
     invoice_number:nullable('string'),purchase_date_printed:{type:['string','null'],description:'the document date exactly as printed, e.g. 23/11/26'},purchase_date:{type:['string','null'],description:'YYYY-MM-DD'},subtotal_before_vat:{type:['number','null'],description:'סה"כ לפני מע"מ as printed'},invoice_discount:{type:['number','null'],description:'a discount printed only in the totals area, as a positive number'},vat_amount:{type:['number','null'],description:'the VAT amount printed'},total_paid:nullable('number'),
     prices_include_vat:{type:['boolean','null'],description:'true if the item prices printed on the lines already include VAT; false if VAT (מע"מ) is added below them'},vat_percent:{type:['number','null'],description:'the VAT percent printed on the document, e.g. 18'},
     items:{type:'array',items:{type:'object',additionalProperties:false,
-      required:['source_line','line_kind','applies_to','is_product','name','brand','model','serial','quantity','price_paid','category','warranty_months','warranty_source','provider_name','provider_phone','provider_email','provider_website','image_query','image_query_generic'],
+      required:['source_line','line_kind','applies_to','is_product','name','brand','model','serial','quantity','price_paid','unit_price_incl_vat','category','warranty_months','warranty_source','provider_name','provider_phone','provider_email','provider_website','image_query','image_query_generic'],
       properties:{
-        source_line:{type:'string',description:'the item line copied exactly from full_text'},line_kind:{type:'string',enum:['product','charge','discount','note']},applies_to:{type:['string','null'],description:'for a discount on one product: that product source_line'},is_product:{type:'boolean'},name:{type:'string'},brand:nullable('string'),model:nullable('string'),serial:nullable('string'),
-        quantity:{type:'integer'},price_paid:nullable('number'),
+        source_line:{type:'string',description:'the whole item row copied exactly from full_text, with every number on it'},line_kind:{type:'string',enum:['product','charge','discount','note']},applies_to:{type:['string','null'],description:'for a discount on one product: that product source_line'},is_product:{type:'boolean'},name:{type:'string'},brand:nullable('string'),model:nullable('string'),serial:nullable('string'),
+        quantity:{type:'integer'},price_paid:nullable('number'),unit_price_incl_vat:{type:['number','null'],description:'unit price including VAT when the row prints one (column such as מחיר כולל מע"מ), else null'},
         category:{type:'string',enum:['kitchen','laundry','climate','tv','computer','phone','camera','care','tools','home','kids','sport','car','other']},
         warranty_months:{type:'integer'},warranty_source:{type:'string',enum:['invoice','law_minimum','none']},
         provider_name:nullable('string'),provider_phone:nullable('string'),provider_email:nullable('string'),provider_website:nullable('string'),
@@ -901,7 +901,8 @@ Never put lines of the totals or payment area into items: סה"כ, סה"כ לפ�
 - is_product: true only when line_kind is "product".
 - applies_to: for a discount line that belongs to one product (printed right under it, or naming it), copy that product's source_line exactly. null for a discount on the whole invoice, and for all other lines.
 - name: the product name as printed, cleaned of codes and prices. Keep Hebrew as Hebrew. If the invoice only has a model code, write a readable name (brand + product type + model).
-- brand, model, serial: from the line or the document; null when not printed.
+- brand, model, serial: from the line or the document; null when not printed. model is the manufacturer's model code only (for example KFN96APEA, MS23K3513AS, Zero-Cut 720). Never the store's own item or catalog number (stores such as KSP print their own 5-6 digit number in the # column or under the description), never a barcode (8-14 digits) and never a campaign number.
+- source_line: copy the whole printed row with every number on it (quantity, unit price, unit price including VAT, line total). unit_price_incl_vat: when the row also prints a unit price including VAT (a column such as מחיר כולל מע"מ), that number; otherwise null.
 - quantity and price_paid: price_paid is the line total exactly as printed on that line (quantity × unit price, the number on the document). Do not add or remove VAT, and do not subtract discounts yourself: a discount printed as its own line is its own entry, with a negative price_paid. A free product has price_paid 0. If a product line itself prints both a price and a discount, use the amount after that discount.
 - category: the best match. kitchen = kitchen appliances; laundry = washing, drying, vacuum and cleaning appliances; climate = air conditioning, heating, fans, water heaters; tv = TVs and audio; computer = computers, tablets, monitors, printers, networking; phone = phones, watches, chargers, gadgets; camera = cameras and drones; care = grooming and health devices; tools = tools and garden; home = furniture and lighting; kids = baby and children; sport = sport, bikes, games and consoles; car = car parts and accessories.
 - warranty_months: read it from the invoice when written (for example "אחריות שנה", "1 Year By Hamilton", "אחריות יבואן רשמי 24 חודשים", or an extended warranty line that names this product; add the extended months to the base). Set warranty_source to "invoice". When nothing is written and the item is a new electrical or electronic product, use 12 (the Israeli legal minimum for such products over 150 NIS) and set warranty_source to "law_minimum". Otherwise 0 and "none".
@@ -1131,6 +1132,7 @@ function priceForms(v){if(v==null||v==='')return[];const n=Math.abs(+v);if(!n)re
 function allDates(t){const out=new Set(),re=/(\d{1,2}\s*[./-]\s*\d{1,2}\s*[./-]\s*\d{2,4}|\d{4}-\d{1,2}-\d{1,2})/g;let m;while((m=re.exec(String(t||'').replace(/[‎‏]/g,''))))if(ilDate(m[1]))out.add(ilDate(m[1]));return [...out]}
 function verifyAI(res,ocr){
   res._ocr=String(ocr||'');
+  for(const x of res.items||[])if(x.model){const m=String(x.model).split(/\s+/).filter(w=>!/^\d{5,}$/.test(w.replace(/[\/,|]/g,''))&&!/^[\/|,]$/.test(w)).join(' ').replace(/^[\s\/|,]+|[\s\/|,]+$/g,'');x.model=m||null}
   if(String(ocr||'').replace(/\s/g,'').length<120||(String(ocr).match(/\d{2,}/g)||[]).length<4){if(ocr)alog('OCR מקומי חלש מדי לאימות, מתעלם ממנו');ocr=''}
   const full=normT(res.full_text),ocrN=normT(ocr),ocrDig=String(ocr||'').replace(/\s+/g,''),fullDig=String(res.full_text||'').replace(/\s+/g,'');
   const ft=new Set(toks(res.full_text)),ot=new Set(toks(ocr));
@@ -1151,6 +1153,11 @@ function verifyAI(res,ocr){
   res._dateOk=!!printed&&(!full||fromFull.includes(printed))&&(!ocr||!fromOcr.length||fromOcr.includes(printed));
   if(!res._dateOk){const both=fromFull.filter(d=>fromOcr.includes(d));const pick=both.length===1?both[0]:(!ocr||!fromOcr.length)&&fromFull.length===1?fromFull[0]:'';
     if(pick){res._datePick=pick;res._dateOk=true;alog('תאריך תוקן לפי החשבונית: '+pick)}}
+  {const stamps=[...new Set([...String(res.full_text+' '+(ocr||'')).matchAll(/(?<!\d)(20\d\d)(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?!\d)/g)].map(m=>m[1]+'-'+m[2]+'-'+m[3]))].filter(okD);
+   const cur=res._datePick||printed;let fix='';
+   if(cur&&!stamps.includes(cur))fix=stamps.find(d=>d.slice(5)===cur.slice(5))||'';
+   if(!fix&&cur&&ocr&&fromOcr.length&&!fromOcr.includes(cur)){const o=fromOcr.filter(d=>d.slice(5)===cur.slice(5));if(o.length===1)fix=o[0]}
+   if(fix){res._datePick=fix;res._dateOk=true;res._dateCands=[...new Set([fix,...res._dateCands])];alog('שנת הרכישה תוקנה לפי החשבונית: '+cur+' → '+fix)}}
   reconcile(res);
   const prods=(res.items||[]).filter(x=>x.is_product&&x._ok),sum=res._calc?res._calc.total:0;
   alog('OCR מקומי: '+String(ocr||'').length+' תווים');alog('אימות: '+prods.length+' מוצרים מאומתים מתוך '+(res.items||[]).filter(x=>x.is_product).length+', תאריך '+(res._dateOk?'אומת':'לא אומת')+' ('+res._dateCands.join(',')+'), סכום '+(res._sumOk?'תואם':'לא תואם: '+sum.toFixed(2)+' מול '+res.total_paid)+(ocr?'':', בלי OCR'));
@@ -1202,6 +1209,24 @@ function readSummary(full){
   return o}
 function allAmts(txt){const out=[];for(const raw of String(txt||'').split(/\n+/)){const l=raw.replace(/[\u200e\u200f\u202a-\u202e]/g,'').replace(/\d{1,2}[\/.\-]\d{1,2}[\/.\-]\d{2,4}/g,' ').replace(/\d{7,}/g,' ').replace(/(\d)\s+(?=\d{3}\b)/g,'$1').replace(/(?<![\d.,])\d{1,2}(?:\.\d+)?\s*%|%\s*\d{1,2}(?:\.\d+)?(?![\d.,])/g,' ');
   for(const m of l.match(AMT_RE)||[]){const v=Math.abs(+m.replace(/,/g,''));if(v>0&&!isNaN(v))out.push({v,l:raw})}}return out}
+function lineNums(l){return (String(l).replace(/[\u200e\u200f\u202a-\u202e]/g,'').replace(/\d{1,2}[\/.\-]\d{1,2}[\/.\-]\d{2,4}/g,' ').replace(/\d{7,}/g,' ').replace(/(?<![\d.,])\d{1,2}(?:\.\d+)?\s*%|%\s*\d{1,2}(?:\.\d+)?(?![\d.,])/g,' ').match(AMT_RE)||[]).map(m=>Math.abs(+m.replace(/,/g,''))).filter(v=>v>0)}
+/* invoices that print a unit price incl. VAT beside each row (KSP and others): the amount paid is quantity × that price */
+function inclColumn(res,all){
+  const sm=Object.assign({},readSummary(res._ocr),readSummary(res.full_text)),pv=n2(sm.pct)||n2(res.vat_percent),r=1+(pv>=5&&pv<=30?pv/100:VAT_IL/100);
+  const T=n2(sm.total)||n2(res.total_paid);if(!T)return;
+  const rows=String(res.full_text||'').split(/\n+/),set=all.filter(x=>!x._skip&&n2(x.price_paid));if(!set.length)return;
+  const gross=x=>{const p=n2(x.price_paid),ap=Math.abs(p),sg=p<0?-1:1,k=normT(x.source_line||x.name||'');
+    const srcs=[x.source_line||''];if(k.length>=6){const fl=rows.find(l=>normT(l).includes(k));if(fl&&fl!==x.source_line)srcs.push(fl)}
+    for(const src of srcs){const ns=lineNums(src);
+      for(const b of ns)for(const a of ns){if(!(b>a)||Math.abs(b-a*r)>.011)continue;
+        const q=Math.round(ap/a);if(q>=1&&Math.abs(q*a-ap)<=Math.max(.011*q+.005,ap*.01))return sg*Math.round(q*b*100)/100; /* line total before VAT */
+        const qb=Math.round(ap/b);if(qb>=1&&Math.abs(qb*b-ap)<=.011*qb+.005)return sg*Math.round(qb*b*100)/100}} /* line total already incl. VAT */
+    const b=n2(x.unit_price_incl_vat);if(b>0){const a=b/r,q=Math.round(ap/a);if(q>=1&&Math.abs(q*a-ap)<=Math.max(.02*q,ap*.01))return sg*Math.round(q*b*100)/100;const qb=Math.round(ap/b);if(qb>=1&&Math.abs(qb*b-ap)<=.011*qb)return sg*Math.round(qb*b*100)/100}
+    return null};
+  const g=set.map(gross);if(g.some(v=>v==null))return;
+  const sum=g.reduce((a,v)=>a+v,0);if(Math.abs(sum-T)>Math.max(.05,set.length*.011))return;
+  set.forEach((x,i)=>{x._preVat=n2(x.price_paid);x.price_paid=g[i]});res._inclCol=true;
+  alog('עמודת "מחיר כולל מע״מ": '+set.map(x=>(x.name||'').slice(0,24)+' '+x.price_paid).join(' | ')+' = '+sum.toFixed(2)+' מול '+T)}
 /* What each product really cost: its printed price − its own discount − its share of a whole-invoice discount,
    plus VAT at the rate in the invoice summary. Only products (and real charges such as delivery) take part;
    codes, promotions without an amount, VAT / total / payment lines are left out. */
@@ -1209,6 +1234,7 @@ function reconcile(res){
   if(res._recDone)return res;res._recDone=true;
   const all=res.items||[];
   for(const x of all){x.line_kind=lineKind(x);x.is_product=x.line_kind==='product';if(x.line_kind==='summary'||x.line_kind==='note')x._skip=true}
+  inclColumn(res,all);
   const L=all.filter(x=>!x._skip);
   const priced=L.filter(x=>x.line_kind==='product'||x.line_kind==='charge');
   for(const x of priced)x._c={base:Math.max(0,n2(x.price_paid)||0),disc:0,share:0};
@@ -1218,7 +1244,9 @@ function reconcile(res){
   for(const d of L.filter(x=>x.line_kind==='discount')){
     const amt=Math.abs(n2(d.price_paid)||0);if(!amt)continue;
     let t=d.applies_to?priced.find(x=>sameLine(x.source_line,d.applies_to)||sameLine(x.name,d.applies_to)):null;
-    if(!t&&d.applies_to!==null&&!/כללית|סל|חשבון|קופה|מועדון|total|invoice/i.test(d.source_line||d.name||''))t=prodBefore(d); /* printed right under a product */
+    if(!t&&!/כללית|סל\b|חשבון|קופה|מועדון|total|invoice/i.test(d.source_line||d.name||'')){const pb=prodBefore(d),dt=normT((d.source_line||'')+' '+(d.name||''));
+      /* printed right under a product: the model left it unassigned, or the row says it is per unit (negative quantity), or it names that product's brand */
+      if(pb&&(d.applies_to!==null||(+d.quantity<0)||(pb.brand&&dt.includes(normT(pb.brand)))||toks(pb.name).some(w=>w.length>=4&&!/^\d+$/.test(w)&&dt.split(' ').includes(w))))t=pb} /* printed right under a product */
     if(t){const take=Math.min(amt,t._c.base+t._c.disc);t._c.disc-=take;d._to=t.name}else{inv+=amt;d._to=''}}
   /* totals area: the model's reading, checked against our own reading of the transcription */
   const sm=Object.assign({},readSummary(res._ocr),readSummary(res.full_text)),pick=(a,b)=>a!=null&&a!==''&&!isNaN(+a)&&+a>0?+a:b!=null?b:null;
@@ -1237,15 +1265,17 @@ function reconcile(res){
   if(!pv&&V&&sub&&Math.abs(V/sub-VAT_IL/100)<.003)rate=VAT_IL/100;
   const near=(a,b,t=.012)=>a!=null&&b!=null&&Math.abs(a-b)<=Math.max(1,Math.abs(b)*t);
   let f=1,how='';
-  if(Vin&&near(S,T)){how='המחירים כוללים מע״מ (בחשבונית: "מתוכו מע״מ")'}
+  if(res._inclCol){how='לפי עמודת "מחיר כולל מע״מ" שבחשבונית: כמות × מחיר כולל מע״מ, פחות ההנחות'}
+  else if(Vin&&near(S,T)){how='המחירים כוללים מע״מ (בחשבונית: "מתוכו מע״מ")'}
   else if((V||sub0)&&sub&&near(S,sub)){f=1+rate;how='סכום המוצרים שווה ל"סה״כ לפני מע״מ" שבחשבונית'}
   else if((V||sub0)&&T&&near(S*(1+rate),T)){f=1+rate;how='סכום המוצרים + מע״מ שווה לסה״כ לתשלום'}
+  else if(T&&Math.abs(S-T)<=Math.max(.05,T*.002)){how='סכום השורות שווה בדיוק לסה״כ לתשלום: המחירים שנקראו כוללים מע״מ'}
   else if(T&&near(S,T)&&!V&&!sub0){how='סכום המוצרים שווה לסה״כ לתשלום, ואין שורת מע״מ נפרדת: המחירים כוללים מע״מ'}
   else if(V||sub0){f=1+rate;how='בחשבונית מע״מ נפרד בסיכום, ולכן המחירים בשורות לפני מע״מ'}
   else if(T&&S&&near(S*(1+rate),T)){f=1+rate;how='סכום המוצרים + מע״מ שווה לסה״כ לתשלום'}
   else if(res.prices_include_vat===false){f=1+rate;how='לפי החשבונית: המחירים לפני מע״מ'}
   else how=T?'המחירים כוללים מע״מ':'אין סה״כ להשוואה';
-  if(f===1&&!Vin&&S>0){const nums=allAmts(res.full_text+'\n'+(res._ocr||'')),want=S*(1+rate),vw=S*rate,tol=x=>Math.max(1,x*.003);
+  if(f===1&&!Vin&&!res._inclCol&&S>0){const nums=allAmts(res.full_text+'\n'+(res._ocr||'')),want=S*(1+rate),vw=S*rate,tol=x=>Math.max(1,x*.003);
     const hitT=nums.find(o=>Math.abs(o.v-want)<=tol(want)),hitV=nums.find(o=>Math.abs(o.v-vw)<=tol(vw)&&/מע["״'`]?\s*מ|vat/i.test(o.l)&&!/מתוכו|מזה|כלול|includ/i.test(o.l));
     if(hitT||hitV){f=1+rate;T=hitT?hitT.v:Math.round(want*100)/100;how='בחשבונית מופיע '+(hitT?'הסכום '+T.toFixed(2)+', שהוא סכום המוצרים + מע״מ '+Math.round(rate*1000)/10+'%':'מע״מ '+hitV.v.toFixed(2)+' על סכום המוצרים')+', ולכן המחירים בשורות לפני מע״מ'}}
   const gross=priced.map(x=>net(x)*f),G=gross.reduce((a,x)=>a+x,0);
