@@ -1,0 +1,444 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f6f4ef">
+<title>הדפסת תמונות</title>
+<style>
+  :root {
+    --bg: #f6f4ef;
+    --card: #ffffff;
+    --ink: #1d1d1f;
+    --muted: #6b6b70;
+    --line: #e4e1da;
+    --accent: #0f6b5c;
+    --accent-ink: #ffffff;
+    --accent-soft: #e2f0ec;
+    --danger: #b3261e;
+    --paper: #ffffff;
+    --shadow: 0 1px 2px rgba(0,0,0,.06), 0 4px 14px rgba(0,0,0,.06);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #121315;
+      --card: #1c1d20;
+      --ink: #f1f1f3;
+      --muted: #a0a0a8;
+      --line: #2e2f33;
+      --accent: #4cc2a8;
+      --accent-ink: #06231d;
+      --accent-soft: #183530;
+      --danger: #ff8a80;
+      --paper: #fafafa;
+      --shadow: 0 1px 2px rgba(0,0,0,.4);
+    }
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans Hebrew", Arial, sans-serif; }
+  body { padding: env(safe-area-inset-top) 0 calc(96px + env(safe-area-inset-bottom)); }
+  header { padding: 20px 16px 8px; }
+  h1 { font-size: 24px; margin: 0; letter-spacing: -.01em; }
+  .sub { color: var(--muted); margin: 4px 0 0; font-size: 14px; }
+  main { padding: 0 16px; max-width: 640px; margin: 0 auto; }
+  section { margin-top: 18px; }
+  h2 { font-size: 13px; font-weight: 600; color: var(--muted); margin: 0 0 8px; }
+
+  .pick { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+    width: 100%; min-height: 150px; border: 2px dashed var(--line); border-radius: 18px; background: var(--card);
+    color: var(--ink); font: inherit; font-size: 17px; font-weight: 600; cursor: pointer; }
+  .pick svg { width: 36px; height: 36px; color: var(--accent); }
+  .pick small { font-weight: 400; color: var(--muted); font-size: 13px; }
+  input[type=file] { display: none; }
+
+  .thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 10px; }
+  .thumb { position: relative; aspect-ratio: 1; border-radius: 12px; overflow: hidden; background: var(--line); }
+  .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .2s; }
+  .thumb .tools { position: absolute; inset: auto 0 0 0; display: flex; justify-content: space-between; padding: 4px; }
+  .icon-btn { width: 34px; height: 34px; border-radius: 50%; border: 0; background: rgba(0,0,0,.55); color: #fff;
+    display: grid; place-items: center; cursor: pointer; padding: 0; }
+  .icon-btn svg { width: 18px; height: 18px; }
+  .add-more { aspect-ratio: 1; border-radius: 12px; border: 2px dashed var(--line); background: transparent;
+    color: var(--accent); font: inherit; font-size: 28px; cursor: pointer; }
+
+  .seg { display: flex; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 3px; gap: 3px; }
+  .seg button { flex: 1; min-height: 44px; border: 0; border-radius: 9px; background: transparent; color: var(--ink);
+    font: inherit; font-size: 15px; cursor: pointer; line-height: 1.15; }
+  .seg button small { display: block; font-size: 11px; color: var(--muted); }
+  .seg button[aria-pressed=true] { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+  .seg button[aria-pressed=true] small { color: inherit; opacity: .8; }
+  .seg button:disabled { opacity: .35; }
+
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; background: var(--card);
+    border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-top: 8px; font-size: 15px; }
+  .row small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .switch { position: relative; width: 48px; height: 28px; flex: none; }
+  .switch input { opacity: 0; width: 100%; height: 100%; margin: 0; position: absolute; cursor: pointer; z-index: 1; }
+  .switch span { position: absolute; inset: 0; background: var(--line); border-radius: 99px; transition: .2s; }
+  .switch span::after { content: ""; position: absolute; top: 3px; right: 3px; width: 22px; height: 22px; border-radius: 50%;
+    background: #fff; transition: .2s; box-shadow: 0 1px 3px rgba(0,0,0,.25); }
+  .switch input:checked + span { background: var(--accent); }
+  .switch input:checked + span::after { right: 23px; }
+
+  .preview { display: flex; gap: 14px; overflow-x: auto; padding: 4px 2px 12px; scroll-snap-type: x mandatory; }
+  .sheet { flex: none; background: var(--paper); box-shadow: var(--shadow); border-radius: 3px; scroll-snap-align: center;
+    display: grid; overflow: hidden; }
+  .sheet .cell { overflow: hidden; display: flex; align-items: center; justify-content: center; }
+  .sheet .cell img { width: 100%; height: 100%; display: block; }
+  .count { color: var(--muted); font-size: 13px; margin: 0; }
+
+  .bar { position: fixed; inset: auto 0 0 0; padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+    background: linear-gradient(to top, var(--bg) 70%, transparent); }
+  .print { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; max-width: 608px;
+    margin: 0 auto; min-height: 56px; border: 0; border-radius: 16px; background: var(--accent); color: var(--accent-ink);
+    font: inherit; font-size: 18px; font-weight: 700; cursor: pointer; box-shadow: var(--shadow); }
+  .print:disabled { opacity: .4; }
+  .print svg { width: 22px; height: 22px; }
+
+  .toast { position: fixed; left: 16px; right: 16px; bottom: calc(88px + env(safe-area-inset-bottom)); max-width: 608px;
+    margin: 0 auto; background: var(--ink); color: var(--bg); padding: 12px 14px; border-radius: 12px; font-size: 14px;
+    opacity: 0; transform: translateY(8px); transition: .2s; pointer-events: none; }
+  .toast.show { opacity: 1; transform: none; }
+  details { margin-top: 18px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; font-size: 14px; }
+  details summary { cursor: pointer; font-weight: 600; }
+  details li { margin: 6px 0; color: var(--muted); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>הדפסת תמונות</h1>
+  <p class="sub">בוחרים תמונות, בוחרים פריסה, ומדפיסים למדפסת שבבית</p>
+</header>
+
+<main>
+  <input id="file" type="file" accept="image/*" multiple>
+
+  <section id="empty">
+    <button class="pick" id="pickBtn" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="9" cy="10" r="1.8"/><path d="m21 16-5-5-9 9"/></svg>
+      בחירת תמונות
+      <small>אפשר לבחור כמה תמונות יחד</small>
+    </button>
+  </section>
+
+  <section id="photosSec" hidden>
+    <h2 id="photosTitle">תמונות</h2>
+    <div class="thumbs" id="thumbs"></div>
+  </section>
+
+  <section>
+    <h2>גודל נייר</h2>
+    <div class="seg" id="paperSeg">
+      <button type="button" data-v="a4">A4<small>דף רגיל</small></button>
+      <button type="button" data-v="4x6">10×15<small>נייר צילום</small></button>
+    </div>
+  </section>
+
+  <section>
+    <h2>תמונות בכל דף</h2>
+    <div class="seg" id="perSeg">
+      <button type="button" data-v="1">1</button>
+      <button type="button" data-v="2">2</button>
+      <button type="button" data-v="4">4</button>
+      <button type="button" data-v="9">9</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>אפשרויות</h2>
+    <label class="row">
+      <span>מילוי מלא<small>ממלא את המקום וחותך קצת מהשוליים של התמונה</small></span>
+      <span class="switch"><input type="checkbox" id="fill"><span></span></span>
+    </label>
+    <label class="row">
+      <span>שוליים לבנים<small>מומלץ: רוב המדפסות לא מדפיסות עד קצה הדף</small></span>
+      <span class="switch"><input type="checkbox" id="margin"><span></span></span>
+    </label>
+    <label class="row">
+      <span>סיבוב אוטומטי<small>מסובב תמונה לרוחב כדי שתתפוס את כל המקום</small></span>
+      <span class="switch"><input type="checkbox" id="autorot"><span></span></span>
+    </label>
+  </section>
+
+  <section id="previewSec" hidden>
+    <h2>תצוגה מקדימה</h2>
+    <div class="preview" id="preview"></div>
+    <p class="count" id="pageCount"></p>
+  </section>
+
+  <details>
+    <summary>המדפסת לא מופיעה?</summary>
+    <ul>
+      <li>הטלפון והמדפסת צריכים להיות מחוברים לאותה רשת Wi-Fi.</li>
+      <li>בהגדרות הטלפון ← מכשירים מחוברים ← העדפות חיבור ← הדפסה: לוודא ש"שירות הדפסה המוגדר כברירת מחדל" מופעל.</li>
+      <li>אם עדיין לא מופיעה: להתקין מחנות Play את Mopria Print Service או את האפליקציה של יצרן המדפסת.</li>
+      <li>מספר עותקים ודו-צדדי בוחרים במסך ההדפסה של אנדרואיד.</li>
+    </ul>
+  </details>
+</main>
+
+<div class="bar">
+  <button class="print" id="printBtn" type="button" disabled>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M6 14h12v7H6z"/></svg>
+    <span id="printLabel">הדפסה</span>
+  </button>
+</div>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+(() => {
+  'use strict';
+  const PAPERS = { a4: { w: 210, h: 297, name: 'A4' }, '4x6': { w: 101.6, h: 152.4, name: '10x15' } };
+  const GRIDS = { 1: [1, 1], 2: [1, 2], 4: [2, 2], 9: [3, 3] }; // [cols, rows] on a portrait page
+  const MAX_PX = 2400;      // long edge sent to the printer (about 290 dpi on a full A4 page)
+  const PREVIEW_PX = 360;
+
+  const $ = (id) => document.getElementById(id);
+  const store = {
+    get() { try { return JSON.parse(localStorage.getItem('photoprint.settings') || '{}'); } catch { return {}; } },
+    set(v) { try { localStorage.setItem('photoprint.settings', JSON.stringify(v)); } catch {} }
+  };
+  const settings = Object.assign({ paper: 'a4', per: 1, fill: false, margin: true, autorot: true }, store.get());
+  const photos = []; // { id, url, w, h, rot }
+  let nextId = 1;
+  const renderCache = new Map();
+
+  // ---------- picking ----------
+  $('pickBtn').onclick = () => $('file').click();
+  $('file').onchange = async (e) => {
+    const files = [...e.target.files];
+    e.target.value = '';
+    for (const f of files) {
+      try {
+        const url = URL.createObjectURL(f);
+        const img = await loadImage(url);
+        photos.push({ id: nextId++, url, w: img.naturalWidth, h: img.naturalHeight, rot: 0, img });
+      } catch { toast('לא הצלחתי לפתוח את אחת התמונות'); }
+    }
+    refresh();
+  };
+
+  function loadImage(src) {
+    return new Promise((res, rej) => {
+      const img = new Image();
+      img.onload = () => res(img);
+      img.onerror = rej;
+      img.src = src;
+    });
+  }
+
+  // ---------- settings UI ----------
+  function bindSeg(segId, key, parse) {
+    $(segId).addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b || b.disabled) return;
+      settings[key] = parse(b.dataset.v);
+      save(); refresh();
+    });
+  }
+  bindSeg('paperSeg', 'paper', String);
+  bindSeg('perSeg', 'per', Number);
+  for (const k of ['fill', 'margin', 'autorot']) {
+    $(k).checked = settings[k];
+    $(k).onchange = () => { settings[k] = $(k).checked; save(); refresh(); };
+  }
+  function save() { store.set({ paper: settings.paper, per: settings.per, fill: settings.fill, margin: settings.margin, autorot: settings.autorot }); }
+
+  // ---------- layout ----------
+  function layout() {
+    const paper = PAPERS[settings.paper];
+    const per = settings.paper === '4x6' ? 1 : settings.per;
+    const [cols, rows] = GRIDS[per];
+    const pad = settings.margin ? (settings.paper === '4x6' ? 4 : 8) : 0;
+    const gap = per === 1 ? 0 : (settings.margin ? 5 : 2);
+    const cellW = (paper.w - pad * 2 - gap * (cols - 1)) / cols;
+    const cellH = (paper.h - pad * 2 - gap * (rows - 1)) / rows;
+    return { paper, per, cols, rows, pad, gap, cellW, cellH };
+  }
+
+  // Final rotation of a photo in a cell: the user's rotation, plus 90deg when auto-rotate
+  // is on and the photo's shape does not match the cell's shape.
+  function finalRot(p, L) {
+    let r = p.rot;
+    if (settings.autorot) {
+      const turned = r % 180 !== 0;
+      const photoLandscape = turned ? p.h > p.w : p.w > p.h;
+      const cellLandscape = L.cellW > L.cellH;
+      if (p.w !== p.h && photoLandscape !== cellLandscape) r = (r + 90) % 360;
+    }
+    return r;
+  }
+
+  function renderPhoto(p, rot, maxPx, type = 'image/jpeg') {
+    const key = `${p.id}:${rot}:${maxPx}`;
+    if (renderCache.has(key)) return renderCache.get(key);
+    const scale = Math.min(1, maxPx / Math.max(p.w, p.h));
+    const w = Math.round(p.w * scale), h = Math.round(p.h * scale);
+    const turned = rot % 180 !== 0;
+    const c = document.createElement('canvas');
+    c.width = turned ? h : w;
+    c.height = turned ? w : h;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.imageSmoothingQuality = 'high';
+    ctx.translate(c.width / 2, c.height / 2);
+    ctx.rotate(rot * Math.PI / 180);
+    ctx.drawImage(p.img, -w / 2, -h / 2, w, h);
+    const data = c.toDataURL(type, 0.92);
+    renderCache.set(key, data);
+    return data;
+  }
+
+  function pagesOf(L) {
+    const pages = [];
+    for (let i = 0; i < photos.length; i += L.per) pages.push(photos.slice(i, i + L.per));
+    return pages;
+  }
+
+  // ---------- refresh UI ----------
+  function refresh() {
+    for (const b of $('paperSeg').children) b.setAttribute('aria-pressed', String(b.dataset.v === settings.paper));
+    const is46 = settings.paper === '4x6';
+    for (const b of $('perSeg').children) {
+      b.disabled = is46 && b.dataset.v !== '1';
+      b.setAttribute('aria-pressed', String(Number(b.dataset.v) === (is46 ? 1 : settings.per)));
+    }
+
+    const has = photos.length > 0;
+    $('empty').hidden = has;
+    $('photosSec').hidden = !has;
+    $('previewSec').hidden = !has;
+    $('printBtn').disabled = !has;
+    $('photosTitle').textContent = `תמונות (${photos.length})`;
+
+    const thumbs = $('thumbs');
+    thumbs.replaceChildren();
+    for (const p of photos) {
+      const el = document.createElement('div');
+      el.className = 'thumb';
+      el.innerHTML = `<img alt="" src="${p.url}" style="transform:rotate(${p.rot}deg)">
+        <div class="tools">
+          <button class="icon-btn" data-act="rot" aria-label="סיבוב"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button>
+          <button class="icon-btn" data-act="del" aria-label="הסרה"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+        </div>`;
+      el.querySelector('[data-act=rot]').onclick = () => { p.rot = (p.rot + 90) % 360; refresh(); };
+      el.querySelector('[data-act=del]').onclick = () => {
+        photos.splice(photos.indexOf(p), 1);
+        URL.revokeObjectURL(p.url);
+        for (const k of [...renderCache.keys()]) if (k.startsWith(p.id + ':')) renderCache.delete(k);
+        refresh();
+      };
+      thumbs.appendChild(el);
+    }
+    if (has) {
+      const add = document.createElement('button');
+      add.className = 'add-more'; add.type = 'button'; add.textContent = '+'; add.setAttribute('aria-label', 'הוספת תמונות');
+      add.onclick = () => $('file').click();
+      thumbs.appendChild(add);
+    }
+
+    // preview: same geometry as the printed page, scaled down
+    const L = layout();
+    const pages = pagesOf(L);
+    const sheetW = Math.min(260, window.innerWidth - 80);
+    const k = sheetW / L.paper.w;
+    const preview = $('preview');
+    preview.replaceChildren();
+    for (const page of pages) {
+      const s = document.createElement('div');
+      s.className = 'sheet';
+      Object.assign(s.style, {
+        width: sheetW + 'px', height: L.paper.h * k + 'px', padding: L.pad * k + 'px', gap: L.gap * k + 'px',
+        gridTemplateColumns: `repeat(${L.cols}, 1fr)`, gridTemplateRows: `repeat(${L.rows}, 1fr)`
+      });
+      for (const p of page) {
+        const c = document.createElement('div');
+        c.className = 'cell';
+        const img = document.createElement('img');
+        img.src = renderPhoto(p, finalRot(p, L), PREVIEW_PX);
+        img.style.objectFit = settings.fill ? 'cover' : 'contain';
+        c.appendChild(img);
+        s.appendChild(c);
+      }
+      preview.appendChild(s);
+    }
+    const n = pages.length;
+    $('pageCount').textContent = n === 1 ? 'דף אחד' : `${n} דפים`;
+    $('printLabel').textContent = has ? (n === 1 ? 'הדפסה (דף אחד)' : `הדפסה (${n} דפים)`) : 'הדפסה';
+  }
+
+  // ---------- print ----------
+  function buildPrintHtml(L) {
+    const pages = pagesOf(L);
+    const fit = settings.fill ? 'cover' : 'contain';
+    const body = pages.map((page, i) => `<div class="page${i === pages.length - 1 ? ' last' : ''}">${
+      page.map((p) => `<div class="cell"><img src="${renderPhoto(p, finalRot(p, L), MAX_PX)}"></div>`).join('')
+    }</div>`).join('');
+    return `<!doctype html><html><head><meta charset="utf-8"><style>
+      @page { size: ${L.paper.w}mm ${L.paper.h}mm; margin: 0; }
+      html, body { margin: 0; padding: 0; background: #fff; }
+      .page { width: ${L.paper.w}mm; height: ${L.paper.h}mm; padding: ${L.pad}mm; box-sizing: border-box;
+        display: grid; grid-template-columns: repeat(${L.cols}, 1fr); grid-template-rows: repeat(${L.rows}, 1fr);
+        gap: ${L.gap}mm; overflow: hidden; break-after: page; page-break-after: always; }
+      .page.last { break-after: auto; page-break-after: auto; }
+      .cell { overflow: hidden; display: flex; align-items: center; justify-content: center; min-width: 0; min-height: 0; }
+      .cell img { width: 100%; height: 100%; object-fit: ${fit}; display: block; }
+    </style></head><body>${body}</body></html>`;
+  }
+
+  $('printBtn').onclick = async () => {
+    if (!photos.length) return;
+    const btn = $('printBtn');
+    btn.disabled = true;
+    $('printLabel').textContent = 'מכין את הדפים…';
+    await new Promise((r) => setTimeout(r, 30)); // let the label paint
+    try {
+      const L = layout();
+      const html = buildPrintHtml(L);
+      const cap = window.Capacitor;
+      if (cap && cap.isNativePlatform && cap.isNativePlatform()) {
+        await cap.nativePromise('PhotoPrint', 'print', { html, jobName: 'תמונות', paper: settings.paper });
+      } else {
+        browserPrint(html);
+      }
+    } catch (err) {
+      toast('ההדפסה לא נפתחה: ' + (err && err.message ? err.message : err));
+    } finally {
+      btn.disabled = false;
+      refresh();
+    }
+  };
+
+  // Outside the Android app (a desktop browser), print through a hidden frame.
+  function browserPrint(html) {
+    const f = document.createElement('iframe');
+    f.style.cssText = 'position:fixed;width:0;height:0;border:0;left:-9999px';
+    document.body.appendChild(f);
+    f.onload = () => {
+      setTimeout(() => {
+        f.contentWindow.focus();
+        f.contentWindow.print();
+        setTimeout(() => f.remove(), 60000);
+      }, 300);
+    };
+    f.srcdoc = html;
+  }
+
+  let toastTimer;
+  function toast(msg) {
+    const t = $('toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove('show'), 3500);
+  }
+
+  window.addEventListener('resize', () => photos.length && refresh());
+  refresh();
+})();
+</script>
+</body>
+</html>

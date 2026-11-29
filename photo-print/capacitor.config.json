@@ -1,0 +1,8 @@
+{
+  "appId": "com.liorg.photoprint",
+  "appName": "הדפסת תמונות",
+  "webDir": "www",
+  "android": {
+    "backgroundColor": "#f6f4ef"
+  }
+}

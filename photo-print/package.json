@@ -1,0 +1,11 @@
+{
+  "name": "photo-print",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Print photos from the phone to a home network printer",
+  "dependencies": {
+    "@capacitor/android": "^7.4.0",
+    "@capacitor/cli": "^7.4.0",
+    "@capacitor/core": "^7.4.0"
+  }
+}

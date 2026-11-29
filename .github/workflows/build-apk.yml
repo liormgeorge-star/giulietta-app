@@ -3,6 +3,9 @@ name: Build APK
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'photo-print/**'
+      - '.github/workflows/build-photo-print.yml'
   workflow_dispatch:
 
 permissions:
