@@ -100,6 +100,11 @@
     margin: 0 auto; background: var(--ink); color: var(--bg); padding: 12px 14px; border-radius: 12px; font-size: 14px;
     opacity: 0; transform: translateY(8px); transition: .2s; pointer-events: none; }
   .toast.show { opacity: 1; transform: none; }
+  .printer-info { margin-top: 0; }
+  .settings-btn { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 48px;
+    margin-top: 8px; border: 1px solid var(--accent); border-radius: 12px; background: var(--accent-soft); color: var(--accent);
+    font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; }
+  .settings-btn svg { width: 20px; height: 20px; }
   details { margin-top: 18px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; font-size: 14px; }
   details summary { cursor: pointer; font-weight: 600; }
   details li { margin: 6px 0; color: var(--muted); }
@@ -168,11 +173,23 @@
     <p class="count" id="pageCount"></p>
   </section>
 
+  <section>
+    <h2>מדפסת</h2>
+    <div class="row printer-info">
+      <span>את המדפסת בוחרים אחרי לחיצה על "הדפסה"<small>במסך ההדפסה של אנדרואיד: לוחצים על השורה העליונה ובוחרים את המדפסת מהרשימה. הטלפון זוכר את הבחירה לפעם הבאה.</small></span>
+    </div>
+    <button type="button" class="settings-btn" id="settingsBtn">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+      הגדרות הדפסה של הטלפון
+    </button>
+  </section>
+
   <details>
     <summary>המדפסת לא מופיעה?</summary>
     <ul>
       <li>הטלפון והמדפסת צריכים להיות מחוברים לאותה רשת Wi-Fi.</li>
-      <li>בהגדרות הטלפון ← מכשירים מחוברים ← העדפות חיבור ← הדפסה: לוודא ש"שירות הדפסה המוגדר כברירת מחדל" מופעל.</li>
+      <li>לוחצים על "הגדרות הדפסה של הטלפון" ומוודאים ש"שירות הדפסה המוגדר כברירת מחדל" מופעל. לוחצים עליו כדי לראות אילו מדפסות הטלפון מוצא.</li>
+      <li>אם המדפסת עדיין לא ברשימה: בתוך השירות, ⋮ ← הוספת מדפסת ← הוספת מדפסת לפי כתובת IP (הכתובת מופיעה בהגדרות הרשת של המדפסת).</li>
       <li>אם עדיין לא מופיעה: להתקין מחנות Play את Mopria Print Service או את האפליקציה של יצרן המדפסת.</li>
       <li>מספר עותקים ודו-צדדי בוחרים במסך ההדפסה של אנדרואיד.</li>
     </ul>
@@ -426,6 +443,16 @@
     };
     f.srcdoc = html;
   }
+
+  $('settingsBtn').onclick = async () => {
+    const cap = window.Capacitor;
+    if (cap && cap.isNativePlatform && cap.isNativePlatform()) {
+      try { await cap.nativePromise('PhotoPrint', 'openPrintSettings', {}); }
+      catch { toast('פתחו ידנית: הגדרות ← מכשירים מחוברים ← העדפות חיבור ← הדפסה'); }
+    } else {
+      toast('בטלפון: הגדרות ← מכשירים מחוברים ← העדפות חיבור ← הדפסה');
+    }
+  };
 
   let toastTimer;
   function toast(msg) {

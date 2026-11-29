@@ -1,6 +1,8 @@
 package com.liorg.photoprint;
 
 import android.content.Context;
+import android.content.Intent;
+import android.provider.Settings;
 import android.print.PrintAttributes;
 import android.print.PrintDocumentAdapter;
 import android.print.PrintManager;
@@ -67,5 +69,18 @@ public class PhotoPrintPlugin extends Plugin {
             printView = wv;
             wv.loadDataWithBaseURL("https://localhost/", html, "text/html", "UTF-8", null);
         });
+    }
+
+    /** Opens Android's printing settings, where print services (Default Print Service, Mopria, the printer maker's plugin) are turned on and printers are added. */
+    @PluginMethod
+    public void openPrintSettings(PluginCall call) {
+        try {
+            Intent i = new Intent(Settings.ACTION_PRINT_SETTINGS);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getActivity().startActivity(i);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("Could not open print settings: " + e.getMessage());
+        }
     }
 }
