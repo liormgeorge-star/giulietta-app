@@ -10,6 +10,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: turtle-apk
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -54,26 +58,27 @@ jobs:
           pip install --quiet --break-system-packages pillow 2>/dev/null || pip install --quiet pillow
           python3 scripts/custom_icon.py games/crazy-turtle-lady/icon.png "$RES"
 
-      - name: Use fixed signing key (so updates install over the old app)
+      - name: Use fixed signing key for a release build (not debuggable; installs over earlier builds)
         run: |
-          mkdir -p ~/.android
-          cp signing/debug.keystore ~/.android/debug.keystore
           cat signing/signing.gradle >> android/app/build.gradle
+          printf '\nandroid {\n    buildTypes {\n        release {\n            signingConfig signingConfigs.debug\n            minifyEnabled false\n            debuggable false\n        }\n    }\n}\n' >> android/app/build.gradle
+          tail -20 android/app/build.gradle
+          grep -n "targetSdk" android/variables.gradle || true
 
-      - name: Build debug APK
+      - name: Build release APK
         working-directory: android
-        run: ./gradlew assembleDebug --no-daemon
+        run: ./gradlew assembleRelease --no-daemon
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: crazy-turtle-lady-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: android/app/build/outputs/apk/release/app-release.apk
 
       - name: Publish release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk crazy-turtle-lady.apk
+          cp android/app/build/outputs/apk/release/app-release.apk crazy-turtle-lady.apk
           gh release delete turtle-latest --yes --cleanup-tag || true
           gh release create turtle-latest crazy-turtle-lady.apk --title "Crazy Turtle Lady APK (latest)" --notes "Auto-built from commit ${GITHUB_SHA::7} on ${GITHUB_REF_NAME}" --target "$GITHUB_SHA"
