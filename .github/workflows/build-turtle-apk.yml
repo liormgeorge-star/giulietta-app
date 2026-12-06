@@ -1,0 +1,79 @@
+name: Build Crazy Turtle Lady APK
+
+on:
+  push:
+    paths:
+      - 'games/crazy-turtle-lady/**'
+      - '.github/workflows/build-turtle-apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Point Capacitor at the game (own app id, so it installs beside Giulietta)
+        run: |
+          cat > capacitor.config.json <<'JSON'
+          {
+            "appId": "com.liorg.crazyturtlelady",
+            "appName": "Crazy Turtle Lady",
+            "webDir": "games/crazy-turtle-lady",
+            "android": { "backgroundColor": "#0b3a37" }
+          }
+          JSON
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Create Android project (landscape, full screen, game icon)
+        run: |
+          npx cap add android
+          npx cap sync android
+          M=android/app/src/main/AndroidManifest.xml
+          sed -i 's#<activity#<activity android:screenOrientation="sensorLandscape"#' "$M"
+          grep -n "screenOrientation" "$M"
+          S=android/app/src/main/res/values/styles.xml
+          sed -i 's#<item name="windowNoTitle">true</item>#&\n        <item name="android:windowFullscreen">true</item>#' "$S"
+          cat "$S"
+          RES=android/app/src/main/res
+          cp -r icons/res/* "$RES/"
+          pip install --quiet --break-system-packages pillow 2>/dev/null || pip install --quiet pillow
+          python3 scripts/custom_icon.py games/crazy-turtle-lady/icon.png "$RES"
+
+      - name: Use fixed signing key (so updates install over the old app)
+        run: |
+          mkdir -p ~/.android
+          cp signing/debug.keystore ~/.android/debug.keystore
+          cat signing/signing.gradle >> android/app/build.gradle
+
+      - name: Build debug APK
+        working-directory: android
+        run: ./gradlew assembleDebug --no-daemon
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: crazy-turtle-lady-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk crazy-turtle-lady.apk
+          gh release delete turtle-latest --yes --cleanup-tag || true
+          gh release create turtle-latest crazy-turtle-lady.apk --title "Crazy Turtle Lady APK (latest)" --notes "Auto-built from commit ${GITHUB_SHA::7} on ${GITHUB_REF_NAME}" --target "$GITHUB_SHA"
